@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Provider is the provider abstraction (spec §20.1). Business operations (task analysis,
@@ -30,6 +31,7 @@ type Response struct {
 	RequestID  string
 	StopReason string
 	Model      string
+	Duration   time.Duration // measured by the service, not the provider
 }
 
 // Error classes (spec §24: error classification).

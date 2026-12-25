@@ -367,6 +367,8 @@ func (s *Service) callProvider(ctx context.Context, runID uuid.UUID, req Request
 		return nil, pe
 	}
 	s.breaker.Success()
+	resp.Duration = dur
+	_, _ = s.db.Pool.Exec(ctx, `UPDATE ai_providers SET health_status='HEALTHY', updated_at=now() WHERE code=$1 AND health_status<>'HEALTHY'`, s.provider.Code())
 	return resp, nil
 }
 
@@ -464,7 +466,7 @@ func (s *Service) execute(ctx context.Context, it *queueItem) (*uuid.UUID, error
 		result["truncated"] = true
 	}
 	if _, err := s.settle(ctx, runID, settleInput{Status: "SUCCEEDED", Usage: &resp.Usage, ResponseID: resp.ResponseID, RequestID: resp.RequestID,
-		Result: result}); err != nil {
+		Duration: resp.Duration, Result: result}); err != nil {
 		return &runID, err
 	}
 	meta := map[string]any{}
@@ -492,7 +494,7 @@ func (s *Service) execute(ctx context.Context, it *queueItem) (*uuid.UUID, error
 				meta["escalation_skipped"] = "ошибка сложной модели: " + e.Error()
 			} else {
 				er := parseResult(eresp.Text)
-				if _, e := s.settle(ctx, erun, settleInput{Status: "SUCCEEDED", Usage: &eresp.Usage, ResponseID: eresp.ResponseID, Result: er}); e != nil {
+				if _, e := s.settle(ctx, erun, settleInput{Status: "SUCCEEDED", Usage: &eresp.Usage, ResponseID: eresp.ResponseID, RequestID: eresp.RequestID, Duration: eresp.Duration, Result: er}); e != nil {
 					return &erun, e
 				}
 				meta["standard_result"] = result
