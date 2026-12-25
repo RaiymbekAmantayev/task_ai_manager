@@ -75,6 +75,7 @@ func (a *API) Handler() http.Handler {
 			a.coreRoutes(r)
 			a.workRoutes(r)
 			a.opsRoutes(r)
+			a.supportRoutes(r)
 		})
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, r, a.log, apperr.NotFound("endpoint"))

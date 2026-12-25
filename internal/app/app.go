@@ -27,6 +27,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/requirements"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/secrets"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/specifications"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/support"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/tasks"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/users"
 )
@@ -70,6 +71,7 @@ type App struct {
 	Knowledge        *knowledge.Service
 	Intelligence     *intelligence.Service
 	AI               *ai.Service
+	Support          *support.Service
 }
 
 func New(db *database.DB, log *slog.Logger, o Options) (*App, error) {
@@ -118,6 +120,7 @@ func New(db *database.DB, log *slog.Logger, o Options) (*App, error) {
 		RecordTaskEvent: a.Tasks.RecordEvent,
 	}
 	a.Tasks.AIAvailable = a.AI.Available
+	a.Support = support.New(db, log, a.Perms, a.Audit, a.Notify, a.AI)
 	return a, nil
 }
 

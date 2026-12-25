@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ApiError } from "./api";
+import { label, pageHints } from "./labels";
 
 // ---------- data loading ----------
 
@@ -51,11 +52,19 @@ export function useAction() {
 
 // ---------- layout primitives ----------
 
-export function Page({ title, actions, children }: { title: ReactNode; actions?: ReactNode; children: ReactNode }) {
+export function Page({ title, actions, children, hint }: { title: ReactNode; actions?: ReactNode; children: ReactNode; hint?: ReactNode }) {
+  const loc = useLocation();
+  const segs = loc.pathname.split("/").filter(Boolean);
+  // The explanation is shown on list pages only (one path segment), not on every detail page.
+  const auto = segs.length <= 1 ? pageHints[segs[0] ?? ""] : undefined;
+  const text = hint ?? auto;
   return (
     <div className="page">
       <div className="page-head">
-        <h1>{title}</h1>
+        <div>
+          <h1>{title}</h1>
+          {text && <p className="page-hint">{text}</p>}
+        </div>
         <div className="actions">{actions}</div>
       </div>
       {children}
@@ -108,14 +117,14 @@ const tone: Record<string, string> = {
   WAITING_FALLBACK: "amber", HALF_OPEN: "amber", WAITING_FOR_ACCESS: "amber", P2: "amber", MEDIUM: "amber",
   FAILED: "red", REJECTED: "red", BLOCKED: "red", CANCELLED: "gray", DOWN: "red", OPEN: "red", AI_UNAVAILABLE: "red", AI_BUDGET_EXCEEDED: "red",
   CHANGES_REQUESTED: "red", CRITICAL: "red", HIGH: "red", P1: "red", ERROR: "red", REJECTED_BUDGET: "red", EXPIRED: "gray", SUPERSEDED: "gray",
-  ROOT_CAUSE_NOT_CONFIRMED: "red", UNKNOWN: "gray", AI_DISABLED: "gray", DEACTIVATED: "gray", ARCHIVED: "gray",
+  ROOT_CAUSE_NOT_CONFIRMED: "red", UNKNOWN: "gray", STAFF: "blue", CUSTOMER: "green", SENT: "green", DISCARDED: "gray", DRAFT: "amber", AI_DISABLED: "gray", DEACTIVATED: "gray", ARCHIVED: "gray",
 };
 
 export function Badge({ value, title }: { value?: string | null; title?: string }) {
   if (!value) return null;
   return (
-    <span className={"badge " + (tone[value] ?? "blue")} title={title}>
-      {value}
+    <span className={"badge " + (tone[value] ?? "blue")} title={title ?? value}>
+      {label(value)}
     </span>
   );
 }
@@ -174,7 +183,7 @@ export function Select({ value, onChange, options, placeholder }: { value: strin
       {placeholder !== undefined && <option value="">{placeholder}</option>}
       {options.map((o) => {
         const v = typeof o === "string" ? o : o.value;
-        const l = typeof o === "string" ? o : o.label;
+        const l = typeof o === "string" ? label(o) : o.label;
         return (
           <option key={v} value={v}>
             {l}

@@ -174,7 +174,7 @@ func serve() error {
 	if cfg.TelegramEnabled {
 		bot = telegram.New(telegram.NewClient(cfg.TelegramBotToken, cfg.TelegramAPIBase), telegram.Deps{
 			DB: db, Log: log, Audit: a.Audit, Perms: a.Perms, Users: a.Users, Auth: a.Auth, Projects: a.Projects, Tasks: a.Tasks,
-			CustomerApproval: a.CustomerApproval, Approvals: a.Approvals, AI: a.AI, BaseURL: cfg.BaseURL})
+			CustomerApproval: a.CustomerApproval, Approvals: a.Approvals, AI: a.AI, Support: a.Support, BaseURL: cfg.BaseURL})
 		ictx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		err := bot.Init(ictx)
 		cancel()
@@ -186,6 +186,7 @@ func serve() error {
 			a.Auth.SetMessenger(bot)
 			a.Notify.SetSender(bot)
 			a.CustomerApproval.SetMessenger(bot)
+			a.Support.SetSender(bot)
 			log.Info("telegram bot connected", "username", bot.Username())
 			go bot.Run(ctx)
 		}

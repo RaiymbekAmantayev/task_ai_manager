@@ -2,6 +2,9 @@ import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import { useAuth } from "./auth";
 import { useLoad } from "./ui";
 import { api } from "./api";
+import { label } from "./labels";
+import { ConversationsPage } from "./pages/Conversations";
+import { ServicesPage, ServicePage } from "./pages/Services";
 import { LoginPage } from "./pages/Login";
 import { ReviewPage } from "./pages/Review";
 import { HomePage } from "./pages/Home";
@@ -15,46 +18,91 @@ import { ChangesPage, ApprovalsPage, ApprovalPage, DevOpsPage } from "./pages/Op
 import { AIPage } from "./pages/AI";
 import { UsersPage, NotificationsPage, AuditPage, SystemPage, KnowledgePage, RepositoriesPage } from "./pages/Admin";
 
+type NavItem = [to: string, label: string, show: boolean, badge?: number];
+
 function Nav() {
   const { me, logout, can } = useAuth();
+  const owner = !!me?.is_owner;
   const status = useLoad(() => api.get("/ai/status"), []);
   const unread = useLoad(() => api.get("/notifications?unread=true&limit=1"), []);
-  const items: [string, string, boolean][] = [
-    ["/", "Обзор", true],
-    ["/projects", "Проекты", true],
-    ["/tasks", "Задачи", true],
-    ["/requests", "Обращения", can("can_view_tasks")],
-    ["/specifications", "ТЗ", can("can_view_tasks")],
-    ["/customer-approvals", "Согласования ТЗ", can("can_view_tasks")],
-    ["/customers", "Заказчики", can("can_view_project")],
-    ["/investigations", "Расследования", can("can_view_investigation")],
-    ["/connections", "Интеграции", can("can_manage_integrations")],
-    ["/knowledge", "База знаний", can("can_view_project")],
-    ["/repositories", "Репозитории", can("can_view_repository")],
-    ["/changes", "Изменения", can("can_view_tasks")],
-    ["/approvals", "Технические approvals", can("can_approve_changes") || can("can_request_code_changes")],
-    ["/devops", "DevOps", can("can_manage_servers") || can("can_execute_devops")],
-    ["/ai", "AI и бюджет", can("can_view_ai_usage")],
-    ["/users", "Пользователи", can("can_manage_users")],
-    ["/audit", "Аудит", !!me?.is_owner || can("can_manage_users")],
-    ["/system", "Система", true],
+  const waiting = useLoad(() => (owner ? api.get("/conversations?kind=NEEDS_REPLY&limit=200") : Promise.resolve(null)), [owner]);
+  const needReply = waiting.data?.items?.length ?? 0;
+  const groups: [string, NavItem[]][] = [
+    ["", [["/", "Главная", true], ["/notifications", "Уведомления", true, unread.data?.unread]]],
+    [
+      "Работа",
+      [
+        ["/tasks", "Задачи", true],
+        ["/projects", "Проекты", true],
+        ["/requests", "Обращения заказчиков", can("can_view_tasks")],
+        ["/specifications", "ТЗ", can("can_view_tasks")],
+      ],
+    ],
+    [
+      "Клиенты",
+      [
+        ["/conversations", "Переписки", owner, needReply],
+        ["/services", "Сервисы и AI-ответы", owner],
+        ["/customers", "Заказчики", can("can_view_project")],
+        ["/customer-approvals", "Согласование ТЗ", can("can_view_tasks")],
+      ],
+    ],
+    [
+      "Разбор проблем",
+      [
+        ["/investigations", "Расследования", can("can_view_investigation")],
+        ["/connections", "Подключения к системам", can("can_manage_integrations")],
+      ],
+    ],
+    [
+      "Разработка",
+      [
+        ["/knowledge", "База знаний проектов", can("can_view_project")],
+        ["/repositories", "Репозитории", can("can_view_repository")],
+        ["/changes", "Журнал изменений", can("can_view_tasks")],
+        ["/approvals", "Подтверждение действий", can("can_approve_changes") || can("can_request_code_changes")],
+        ["/devops", "Сервер", can("can_manage_servers") || can("can_execute_devops")],
+      ],
+    ],
+    [
+      "Управление",
+      [
+        ["/ai", "AI и бюджет", can("can_view_ai_usage")],
+        ["/users", "Пользователи", can("can_manage_users")],
+        ["/audit", "Журнал действий", owner || can("can_manage_users")],
+        ["/system", "Система", true],
+      ],
+    ],
   ];
+  const mode = status.data?.mode;
   return (
     <aside className="sidebar">
       <div className="brand">
-        Personal AI Dev Manager
-        <small>{me?.user.display_name} · {me?.user.role}</small>
+        AI Dev Manager
+        <small>
+          {me?.user.display_name} · {label(me?.user.role)}
+        </small>
       </div>
       <nav className="nav">
-        {items.filter((i) => i[2]).map(([to, label]) => (
-          <NavLink key={to} to={to} end={to === "/"}>
-            {label}
-          </NavLink>
-        ))}
-        <NavLink to="/notifications">Уведомления {unread.data?.unread ? `(${unread.data.unread})` : ""}</NavLink>
+        {groups.map(([title, items]) => {
+          const visible = items.filter((i) => i[2]);
+          if (visible.length === 0) return null;
+          return (
+            <div key={title || "main"}>
+              {title && <div className="nav-group">{title}</div>}
+              {visible.map(([to, text, , badge]) => (
+                <NavLink key={to} to={to} end={to === "/"}>
+                  {text}
+                  {!!badge && <span className="nav-count">{badge}</span>}
+                </NavLink>
+              ))}
+            </div>
+          );
+        })}
       </nav>
       <div className="sidebar-foot">
-        AI: <span title={status.data?.reason}>{status.data?.mode ?? "…"}</span>
+        <span className={"dot " + (mode === "AI_AVAILABLE" ? "ok" : mode ? "warn" : "")} />
+        <span title={status.data?.reason}>{mode ? label(mode) : "AI: …"}</span>
         <br />
         <button className="ghost small" onClick={logout}>
           Выйти
@@ -101,6 +149,9 @@ export function App() {
           <Route path="/specifications/:id" element={<SpecPage />} />
           <Route path="/customer-approvals" element={<CustomerApprovalsPage />} />
           <Route path="/customer-approvals/:id" element={<CustomerApprovalPage />} />
+          <Route path="/conversations" element={<ConversationsPage />} />
+          <Route path="/services" element={<ServicesPage />} />
+          <Route path="/services/:id" element={<ServicePage />} />
           <Route path="/customers" element={<CustomersPage />} />
           <Route path="/customers/:id" element={<CustomerPage />} />
           <Route path="/investigations" element={<InvestigationsPage />} />

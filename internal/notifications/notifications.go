@@ -34,11 +34,12 @@ const (
 	AIProviderUnavailable    = "AI_PROVIDER_UNAVAILABLE"
 	BudgetWarning            = "BUDGET_WARNING"
 	BudgetExceeded           = "BUDGET_EXCEEDED"
+	SupportNeedsReply        = "SUPPORT_NEEDS_REPLY"
 )
 
 var EventTypes = []string{TaskCreated, TaskAssigned, TaskStatusChanged, ClarificationRequired, SpecReady,
 	CustomerApprovalRequired, CustomerChangesRequested, SpecApproved, InvestigationCompleted, RootCauseNotConfirmed,
-	ApprovalRequired, ChangeCompleted, ChangeFailed, AIProviderUnavailable, BudgetWarning, BudgetExceeded}
+	ApprovalRequired, ChangeCompleted, ChangeFailed, AIProviderUnavailable, BudgetWarning, BudgetExceeded, SupportNeedsReply}
 
 type Sender interface {
 	SendNotification(ctx context.Context, chatID int64, title, body, link string) error

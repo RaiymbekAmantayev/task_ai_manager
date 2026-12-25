@@ -1,6 +1,67 @@
 import { api, fmtDate, usd } from "../api";
 import { useAuth } from "../auth";
+import { Link } from "react-router-dom";
+import { label } from "../labels";
 import { Badge, Card, L, Meter, Page, Stat, Table, useLoad } from "../ui";
+
+function Onboarding() {
+  const projects = useLoad(() => api.get("/projects"), []);
+  const services = useLoad(() => api.get("/support/services"), []);
+  const customers = useLoad(() => api.get("/customers"), []);
+  const users = useLoad(() => api.get("/users"), []);
+  const ai = useLoad(() => api.get("/ai/status"), []);
+  if (!projects.data || !services.data || !customers.data || !ai.data) return null;
+  const svcs: any[] = services.data.items ?? [];
+  const steps: [boolean, string, string, string, string][] = [
+    [ai.data.mode === "AI_AVAILABLE", "AI подключён", "Ключ Claude указан в .env и AI включён. Без AI система тоже работает, но без подсказок и автоответов.", "/ai", "AI и бюджет"],
+    [(projects.data.items ?? []).length > 0, "Создайте проект", "Проект — это система, которую вы разрабатываете (например, CRM для клиента).", "/projects", "Проекты"],
+    [svcs.some((x) => x.doc_count > 0), "Расскажите AI о сервисах", "Добавьте сервисы, с которыми работаете, и загрузите тарифы, инструкции, FAQ — AI будет по ним отвечать клиентам.", "/services", "Сервисы"],
+    [svcs.some((x) => x.ai_studied_at), "Попросите AI изучить материалы", "AI составит обзор и частые вопросы и покажет, чего не хватает.", "/services", "Сервисы"],
+    [(customers.data.items ?? []).length > 0, "Добавьте заказчиков", "Укажите Telegram ID контактов — бот узнает их, сможет отвечать и присылать ТЗ на утверждение.", "/customers", "Заказчики"],
+    [(users.data?.items ?? []).length > 1, "Пригласите команду", "Разработчики и менеджеры получают доступ по приглашению через Telegram.", "/users", "Пользователи"],
+  ];
+  const done = steps.filter((x) => x[0]).length;
+  if (done === steps.length) return null;
+  return (
+    <Card title={`С чего начать · ${done} из ${steps.length}`}>
+      <ol className="steps">
+        {steps.map(([ok, title, desc, to, btn], i) => (
+          <li key={title} className={ok ? "done" : ""}>
+            <span className="step-mark">{ok ? "✓" : i + 1}</span>
+            <div style={{ flex: 1 }}>
+              <div className="step-title">{title}</div>
+              <div className="step-desc">{desc}</div>
+            </div>
+            {!ok && (
+              <Link to={to}>
+                <button className="secondary small">{btn} →</button>
+              </Link>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+function WaitingChats() {
+  const chats = useLoad(() => api.get("/conversations?kind=NEEDS_REPLY&limit=8"), []);
+  const items: any[] = chats.data?.items ?? [];
+  return (
+    <Card title="Клиенты ждут ответа" actions={<L to="/conversations">Все переписки</L>}>
+      <Table
+        rows={chats.data ? items : undefined}
+        empty="Все вопросы закрыты"
+        rowKey={(c: any) => String(c.chat_id)}
+        columns={[
+          { key: "name", title: "Кто", render: (c: any) => <L to={`/conversations?chat=${c.chat_id}`}>{c.contact_name || c.user_name || c.display_name || c.chat_id}</L> },
+          { key: "last_text", title: "Последнее сообщение", render: (c: any) => <span className="small">{c.last_text}</span> },
+          { key: "last_message_at", title: "Когда", render: (c: any) => fmtDate(c.last_message_at) },
+        ]}
+      />
+    </Card>
+  );
+}
 
 export function HomePage() {
   const { me, can } = useAuth();
@@ -15,13 +76,20 @@ export function HomePage() {
     <Page title={`Здравствуйте, ${me?.user.display_name ?? ""}`}>
       {ai.data && ai.data.mode !== "AI_AVAILABLE" && (
         <div className="alert warn">
-          AI: <strong>{ai.data.mode}</strong> — {ai.data.reason}. Система работает в Fallback Mode: задачи, согласование ТЗ и расследования доступны без AI.
+          AI: <strong>{label(ai.data.mode)}</strong> ({ai.data.reason}). Система работает без AI: задачи, согласование ТЗ и расследования доступны, но подсказок и автоответов клиентам нет.
         </div>
       )}
+      {me?.is_owner && <Onboarding />}
+      <div className="quick" style={{ marginBottom: 16 }}>
+        <Link to="/tasks"><button className="secondary">Задачи</button></Link>
+        {me?.is_owner && <Link to="/conversations"><button className="secondary">Переписки</button></Link>}
+        {me?.is_owner && <Link to="/services"><button className="secondary">Сервисы и AI-ответы</button></Link>}
+        {can("can_view_tasks") && <Link to="/specifications"><button className="secondary">ТЗ</button></Link>}
+      </div>
       <div className="grid stats">
         <Stat label="Мои задачи" value={myTasks.data?.items?.length ?? "…"} />
         <Stat label="ТЗ ждут заказчика" value={approvals.data?.items?.length ?? "…"} />
-        <Stat label="AI" value={<Badge value={ai.data?.mode} />} sub={ai.data?.is_mock ? "тестовый провайдер (MOCK)" : ai.data?.provider} />
+        <Stat label="AI" value={<Badge value={ai.data?.mode} />} sub={ai.data?.is_mock ? "тестовый провайдер (MOCK)" : ai.data?.provider === "ANTHROPIC" ? "Claude (Anthropic)" : ai.data?.provider} />
         {b && (
           <Stat
             label="AI-бюджет месяца"
@@ -31,6 +99,7 @@ export function HomePage() {
         )}
       </div>
       <div className="grid two">
+        {me?.is_owner && <WaitingChats />}
         <Card title="Мои задачи" actions={<L to="/tasks">Все задачи</L>}>
           <Table
             rows={myTasks.data?.items}

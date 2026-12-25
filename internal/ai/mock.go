@@ -53,6 +53,13 @@ func (m *MockProvider) Complete(ctx context.Context, req Request) (*Response, er
 				"supporting_event_ids": []string{}, "confidence": 0.3}},
 			"missing_evidence": []string{}, "next_steps": []string{"Проверить логи backend"},
 			"unresolved_reason": map[bool]string{true: "MOCK: недостаточно данных", false: ""}[unresolved]}
+	case "CUSTOMER_SUPPORT":
+		human := strings.Contains(req.Prompt, "[[mock:human]]")
+		out = map[string]any{"answer": "MOCK: тестовый ответ поддержки, не является реальным ответом AI", "needs_human": human,
+			"services": []string{}, "confidence": 0.5}
+	case "SERVICE_STUDY":
+		out = map[string]any{"overview": "MOCK: тестовый обзор сервиса", "faq": []map[string]any{{"q": "MOCK: вопрос", "a": "MOCK: ответ"}},
+			"gaps": []string{"MOCK: не указаны цены"}}
 	default:
 		out = map[string]any{"summary": note, "affected_areas": []any{}, "risks": []string{}, "recommendations": []string{}, "confidence": 0.5}
 	}

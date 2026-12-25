@@ -22,6 +22,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/apperr"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/database"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/projects"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/support"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/tasks"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/users"
 )
@@ -38,6 +39,7 @@ type Deps struct {
 	CustomerApproval *customerapproval.Service
 	Approvals        *approvals.Service
 	AI               *ai.Service
+	Support          *support.Service // nil-safe: conversation log and AI answers
 	BaseURL          string
 }
 
@@ -220,8 +222,25 @@ func (b *Bot) allow(tgID int64) bool {
 }
 
 func (b *Bot) send(ctx context.Context, chatID int64, text string, kb *InlineKeyboard) error {
-	_, err := b.client.SendMessage(ctx, chatID, text, kb)
+	m, err := b.client.SendMessage(ctx, chatID, text, kb)
+	if b.d.Support != nil {
+		var id int64
+		if m != nil {
+			id = m.MessageID
+		}
+		b.d.Support.RecordBotMessage(ctx, chatID, text, id, err != nil)
+	}
 	return err
+}
+
+// Deliver implements support.Sender: sends without logging (the support service logs the message
+// with the right sender: AI, OWNER or BOT).
+func (b *Bot) Deliver(ctx context.Context, chatID int64, text string) (int64, error) {
+	m, err := b.client.SendMessage(ctx, chatID, text, nil)
+	if err != nil {
+		return 0, err
+	}
+	return m.MessageID, nil
 }
 
 // ---------- Messenger interfaces ----------
@@ -289,6 +308,26 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) error {
 	u, err := b.d.Users.ByTelegramID(ctx, from.ID)
 	registered := err == nil && u.Status == "ACTIVE"
 
+	// Every message is logged for the OWNER (secrets and one-time codes are masked).
+	party := support.Party{TelegramUserID: from.ID, Username: from.Username, DisplayName: displayName(from)}
+	var inMsgID int64
+	if b.d.Support != nil {
+		if registered {
+			party.UserID = &u.ID
+		} else {
+			party.ContactID = b.d.Support.ContactByTelegram(ctx, from.ID)
+		}
+		logged := text
+		if logged == "" && m.Caption != "" {
+			logged = "[вложение] " + m.Caption
+		} else if logged == "" {
+			logged = "[вложение или стикер]"
+		}
+		if inMsgID, err = b.d.Support.RecordIncoming(ctx, chat, party, logged, m.MessageID); err != nil {
+			b.d.Log.Warn("telegram: log incoming message", "err", err)
+		}
+	}
+
 	// Customer contact typing a comment for a decision.
 	if pc, ok := b.takePendingComment(from.ID); ok && cmd == "" {
 		return b.decideCustomer(ctx, chat, from.ID, pc.ApprovalID, pc.Decision, text, 0)
@@ -300,11 +339,22 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) error {
 	}
 
 	if !registered {
+		// A customer (or anyone, if the OWNER allowed it) asking a question: the AI answers from the
+		// services knowledge base, or the question goes to the OWNER.
+		if cmd == "" && text != "" && b.d.Support != nil {
+			handled, err := b.d.Support.HandleQuestion(ctx, chat, party, text, inMsgID)
+			if handled || err != nil {
+				return err
+			}
+		}
 		if cmd == "/start" || cmd == "/approvals" || cmd == "/help" || cmd == "" {
 			n, _ := b.customerApprovals(ctx, chat, from.ID)
 			if n > 0 {
 				return nil
 			}
+		}
+		if (cmd == "/start" || cmd == "/help") && b.d.Support != nil && b.d.Support.CanAsk(ctx, party) {
+			return b.send(ctx, chat, "Здравствуйте! Я помощник поддержки. Напишите ваш вопрос о наших сервисах одним сообщением — я отвечу или передам его менеджеру.", nil)
 		}
 		if cmd != "" && cmd != "/start" {
 			b.d.Audit.DeniedTelegram(ctx, from.ID, "telegram.command:"+cmd)
@@ -347,9 +397,24 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) error {
 		return b.technicalApprovals(uctx, chat, n)
 	case "/budget":
 		return b.budget(uctx, chat)
+	case "/ask":
+		if arg == "" {
+			return b.send(ctx, chat, "Напишите вопрос после команды, например: /ask Сколько стоит тариф Стандарт?", nil)
+		}
+		if b.d.Support != nil {
+			if handled, err := b.d.Support.HandleQuestion(uctx, chat, party, arg, inMsgID); handled || err != nil {
+				return err
+			}
+		}
+		return b.send(ctx, chat, "AI-ответы по сервисам выключены или база знаний пуста. Настройка: Dashboard → Сервисы.", nil)
 	case "":
 		if c, _ := b.activeConv(uctx, u.ID); c != nil {
 			return b.dialogInput(uctx, chat, u, c, text)
+		}
+		if text != "" && b.d.Support != nil {
+			if handled, err := b.d.Support.HandleQuestion(uctx, chat, party, text, inMsgID); handled || err != nil {
+				return err
+			}
 		}
 		return b.send(ctx, chat, "Не понял сообщение. Команды: /help", nil)
 	default:
@@ -377,7 +442,7 @@ func helpText(u *users.User) string {
 	return "Здравствуйте, " + u.DisplayName + "!\n\nКоманды:\n" +
 		"/bug — сообщить об ошибке\n/feature — новая функция\n/task — общая задача\n" +
 		"/my — мои задачи\n/status KEY-42 — статус задачи\n/approvals — ожидающие согласования\n" +
-		"/budget — AI-бюджет\n/login — ссылка для входа в Dashboard\n/cancel — прервать диалог\n/help — справка"
+		"/ask вопрос — спросить AI о наших сервисах\n/budget — AI-бюджет\n/login — ссылка для входа в Dashboard\n/cancel — прервать диалог\n/help — справка"
 }
 
 func (b *Bot) redeem(ctx context.Context, chat int64, from *User, token string) error {
