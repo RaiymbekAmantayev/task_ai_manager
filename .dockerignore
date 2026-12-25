@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.git
+**/node_modules
+web/dashboard/dist
+data
+backups
+bin
+*.exe
+*.log
+docs
+tz.md

@@ -1,0 +1,26 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Build output
+/bin/
+/server
+/server.exe
+*.exe
+web/dashboard/node_modules/
+web/dashboard/dist/
+
+# Runtime data
+/data/
+/backups/
+*.log
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
