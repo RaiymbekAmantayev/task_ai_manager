@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/apperr"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/database"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/jobs"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/redact"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/secrets"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/tasks"
 )
@@ -457,12 +459,11 @@ func (s *Service) CreateConnection(ctx context.Context, in ConnectionInput) (*Co
 	if strings.TrimSpace(in.Name) == "" {
 		in.Name = in.System
 	}
-	if in.BaseURL != "" && !strings.HasPrefix(in.BaseURL, "https://") {
-		return nil, apperr.Validation("base_url must use https")
+	base, err := normalizeBaseURL(in.System, in.BaseURL)
+	if err != nil {
+		return nil, err
 	}
-	if strings.Contains(in.BaseURL, "@") {
-		return nil, apperr.Validation("credentials must not be embedded in base_url")
-	}
+	in.BaseURL = base
 	if in.AuthKind == "" {
 		in.AuthKind = "NONE"
 		if in.Token != "" {
@@ -480,7 +481,7 @@ func (s *Service) CreateConnection(ctx context.Context, in ConnectionInput) (*Co
 		in.Scopes = []string{}
 	}
 	var id uuid.UUID
-	err := s.db.WithTx(ctx, func(ctx context.Context) error {
+	err = s.db.WithTx(ctx, func(ctx context.Context) error {
 		var secretID *uuid.UUID
 		if in.Token != "" {
 			sid, err := s.secrets.Put(ctx, "EXTERNAL_CONNECTION", in.System+" token", []byte(in.Token))
@@ -523,8 +524,10 @@ func (s *Service) UpdateConnection(ctx context.Context, id uuid.UUID, in Connect
 	if in.Status != "" && !slices.Contains([]string{"ACTIVE", "NEEDS_REAUTH", "DISABLED", "ERROR"}, in.Status) {
 		return nil, apperr.Validation("unknown status")
 	}
-	if in.BaseURL != "" && (!strings.HasPrefix(in.BaseURL, "https://") || strings.Contains(in.BaseURL, "@")) {
-		return nil, apperr.Validation("base_url must use https and contain no credentials")
+	if in.BaseURL != "" {
+		if in.BaseURL, err = normalizeBaseURL(c.System, in.BaseURL); err != nil {
+			return nil, err
+		}
 	}
 	var settings []byte
 	if in.Settings != nil {
@@ -639,4 +642,31 @@ func nullStr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// normalizeBaseURL checks a connection base URL. For amoCRM any link inside the account
+// (e.g. a pipeline page) is reduced to the account address https://<subdomain>.amocrm.ru.
+func normalizeBaseURL(system, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if redact.Text(raw) != raw {
+		return "", apperr.Validation("похоже, в поле Base URL вставлен токен. Токен вставляется в поле «Токен»")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "", apperr.Validation("base_url must be an https:// address")
+	}
+	if u.User != nil {
+		return "", apperr.Validation("credentials must not be embedded in base_url")
+	}
+	if strings.EqualFold(system, "AMOCRM") {
+		host := strings.ToLower(u.Hostname())
+		if !strings.HasSuffix(host, ".amocrm.ru") && !strings.HasSuffix(host, ".amocrm.com") && !strings.HasSuffix(host, ".kommo.com") {
+			return "", apperr.Validation("для amoCRM укажите адрес аккаунта вида https://<поддомен>.amocrm.ru")
+		}
+		return "https://" + u.Host, nil
+	}
+	return strings.TrimRight(raw, "/"), nil
 }

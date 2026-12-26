@@ -653,13 +653,16 @@ export function ConnectionsPage() {
           <Field label="Название">
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
-          <Field label="Base URL (https)" hint="amoCRM: https://<subdomain>.amocrm.ru · HH: https://api.hh.ru">
+          <Field label="Base URL (https)" hint="amoCRM: только адрес аккаунта, например https://ltckz.amocrm.ru (ссылка на страницу внутри amoCRM будет обрезана автоматически) · HH: https://api.hh.ru">
             <input value={form.base_url ?? ""} onChange={(e) => setForm({ ...form, base_url: e.target.value })} />
           </Field>
           <Field label="Авторизация">
             <Select value={form.auth_kind} onChange={(v) => setForm({ ...form, auth_kind: v })} options={["API_TOKEN", "OAUTH2", "NONE"]} />
           </Field>
-          <Field label={form.id ? "Новый токен (оставьте пустым, чтобы не менять)" : "Токен"}>
+          <Field
+            label={form.id ? "Новый токен (оставьте пустым, чтобы не менять)" : "Токен"}
+            hint={form.system === "AMOCRM" ? "amoCRM: вставьте долгосрочный токен интеграции. ID интеграции (client_id) и секретный ключ не нужны." : undefined}
+          >
             <input type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
           </Field>
           <Field label="Лимит запросов в секунду">
