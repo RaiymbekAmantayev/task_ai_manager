@@ -162,13 +162,21 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 		}
 	}
 	dir := ""
+	branchNote := ""
 	if repo.Provider == "LOCAL" && repo.LocalPath != nil {
 		dir = *repo.LocalPath
 	} else {
 		dir = filepath.Join(s.dataDir, "repos", sc.RepositoryID.String())
-		if err := s.syncRepo(ctx, dir, repo.URL, repo.Branch, repo.Provider, token); err != nil {
+		used, err := s.syncRepo(ctx, dir, repo.URL, repo.Branch, repo.Provider, token)
+		if err != nil {
 			_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET status='ERROR', last_error=$2 WHERE id=$1`, sc.RepositoryID, redact.Text(err.Error()))
 			return s.fail(ctx, sc, err)
+		}
+		if used != repo.Branch {
+			// The configured branch does not exist; the repository's default branch was used instead.
+			branchNote = fmt.Sprintf("Ветка %q не найдена в репозитории, использована ветка по умолчанию %q.", repo.Branch, used)
+			_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET default_branch=$2 WHERE id=$1`, sc.RepositoryID, used)
+			_, _ = s.audit.Log(ctx, "repository.branch_corrected", &repo.ProjectID, "repository", sc.RepositoryID, map[string]any{"from": repo.Branch, "to": used})
 		}
 		_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET status='CONNECTED', last_error=NULL, last_fetched_at=now() WHERE id=$1`, sc.RepositoryID)
 	}
@@ -288,6 +296,9 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 	summary := map[string]any{"mode": mode, "files": len(files), "languages": languages, "categories": categories, "frameworks": frameworks,
 		"dependencies_count": len(deps), "dependencies": firstN(uniq(deps), 200), "symbols": len(symbols), "symbol_kinds": kinds, "routes": routes,
 		"top_directories": dirs, "changed_files": len(changed), "deleted_files": len(deleted), "excluded_secret_files": categories["EXCLUDED_SECRET"]}
+	if branchNote != "" {
+		summary["note"] = branchNote
+	}
 	sumJSON, _ := json.Marshal(summary)
 	if errs == nil {
 		errs = []string{}
@@ -387,12 +398,14 @@ func (s *Service) fail(ctx context.Context, sc *Scan, err error) error {
 	return nil // do not retry endlessly; the failure is recorded on the scan
 }
 
-func (s *Service) syncRepo(ctx context.Context, dir, url, branch, provider, token string) error {
+// syncRepo clones or updates the repository and returns the branch it checked out. When the
+// configured branch does not exist on the remote, the remote's default branch (HEAD) is used.
+func (s *Service) syncRepo(ctx context.Context, dir, url, branch, provider, token string) (string, error) {
 	if !reBranch.MatchString(branch) || strings.HasPrefix(branch, "-") {
-		return errors.New("invalid branch name")
+		return "", errors.New("invalid branch name")
 	}
 	if !strings.HasPrefix(url, "https://") || strings.Contains(url, "@") {
-		return errors.New("only https repository URLs without embedded credentials are supported")
+		return "", errors.New("only https repository URLs without embedded credentials are supported")
 	}
 	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "GIT_CONFIG_NOSYSTEM=1"}
 	if token != "" {
@@ -410,19 +423,59 @@ func (s *Service) syncRepo(ctx context.Context, dir, url, branch, provider, toke
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	err := fetchBranch(cctx, dir, url, branch, env)
+	if err != nil && branchMissing(err) {
+		def, derr := remoteDefaultBranch(cctx, url, env)
+		if derr != nil || def == "" || def == branch {
+			return "", err
+		}
+		if err := fetchBranch(cctx, dir, url, def, env); err != nil {
+			return "", err
+		}
+		return def, nil
+	}
+	return branch, err
+}
+
+func fetchBranch(ctx context.Context, dir, url, branch string, env []string) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
 			return err
 		}
 		_ = os.RemoveAll(dir)
-		_, err := git(cctx, "", "", env, "clone", "--depth", "200", "--single-branch", "--branch", branch, "--", url, dir)
+		_, err := git(ctx, "", "", env, "clone", "--depth", "200", "--single-branch", "--branch", branch, "--", url, dir)
 		return err
 	}
-	if _, err := git(cctx, dir, "", env, "fetch", "--depth", "200", "origin", "--", branch); err != nil {
+	if _, err := git(ctx, dir, "", env, "fetch", "--depth", "200", "origin", "--", branch); err != nil {
 		return err
 	}
-	_, err := git(cctx, dir, "", env, "reset", "--hard", "FETCH_HEAD")
+	_, err := git(ctx, dir, "", env, "reset", "--hard", "FETCH_HEAD")
 	return err
+}
+
+// branchMissing reports whether a clone/fetch failed because the branch does not exist on the remote.
+func branchMissing(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "not found in upstream") || strings.Contains(m, "couldn't find remote ref")
+}
+
+// remoteDefaultBranch asks the remote which branch HEAD points to.
+func remoteDefaultBranch(ctx context.Context, url string, env []string) (string, error) {
+	out, err := git(ctx, "", "", env, "ls-remote", "--symref", "--", url, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		// ref: refs/heads/master	HEAD
+		if rest, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
+			b, _, _ := strings.Cut(rest, "\t")
+			b = strings.TrimSpace(b)
+			if reBranch.MatchString(b) && !strings.HasPrefix(b, "-") {
+				return b, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // git runs the git binary with fixed arguments (never through a shell). Output is redacted on error.
@@ -434,7 +487,11 @@ func git(ctx context.Context, dir, _ string, env []string, args ...string) (stri
 	cmd.Env = append(minimalEnv(), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s failed: %s", args[0], redact.Text(strings.TrimSpace(string(out))))
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error() // e.g. git binary missing, timeout
+		}
+		return "", fmt.Errorf("git %s failed: %s", args[0], redact.Text(msg))
 	}
 	return string(out), nil
 }

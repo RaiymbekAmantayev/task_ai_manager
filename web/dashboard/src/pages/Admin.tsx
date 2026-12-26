@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, fmtDate, qs } from "../api";
 import { useAuth } from "../auth";
 import { Badge, Card, ErrorBox, Field, JsonView, KV, Modal, Notice, Page, Select, Table, Tabs, useAction, useLoad } from "../ui";
@@ -597,10 +597,29 @@ function RepoDetail({ repo }: { repo: any }) {
   const scans = useLoad(() => api.get(`/repositories/${repo.id}/scans`), [repo.id]);
   const files = useLoad(() => (tab === "files" ? api.get(`/repositories/${repo.id}/files` + qs({ path: q, limit: 200 })) : Promise.resolve(null)), [repo.id, tab, q]);
   const symbols = useLoad(() => (tab === "symbols" ? api.get(`/repositories/${repo.id}/symbols` + qs({ q, limit: 200 })) : Promise.resolve(null)), [repo.id, tab, q]);
+  const items: any[] = scans.data?.items ?? [];
+  const latest = items[0];
+  const lastGood = items.find((s) => s.status === "SUCCEEDED" || s.status === "PARTIAL");
+  const running = latest && (latest.status === "QUEUED" || latest.status === "RUNNING");
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(scans.reload, 3000);
+    return () => clearInterval(t);
+  }, [running]);
   return (
     <Card title={repo.url} actions={<button className="ghost small" onClick={scans.reload}>Обновить</button>}>
       <Tabs active={tab} onChange={setTab} tabs={[{ key: "scans", label: "Сканирования" }, { key: "files", label: "Файлы" }, { key: "symbols", label: "Символы" }]} />
       {tab !== "scans" && <input placeholder={tab === "files" ? "путь" : "имя"} value={q} onChange={(e) => setQ(e.target.value)} />}
+      {tab === "scans" && running && <p className="muted">Сканирование идёт… страница обновится сама.</p>}
+      {tab === "scans" && latest?.status === "FAILED" && (
+        <div className="alert error">
+          <b>Последнее сканирование не удалось.</b>
+          {(latest.errors ?? []).map((e: string, i: number) => (
+            <pre key={i} className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{e}</pre>
+          ))}
+        </div>
+      )}
+      {tab === "scans" && lastGood && <ScanSummary scan={lastGood} />}
       {tab === "scans" && (
         <Table
           rows={scans.data?.items}
@@ -610,7 +629,8 @@ function RepoDetail({ repo }: { repo: any }) {
             { key: "mode", title: "Режим" },
             { key: "status", title: "Статус", render: (s: any) => <Badge value={s.status} /> },
             { key: "commit_sha", title: "Commit", render: (s: any) => <span className="mono small">{s.commit_sha?.slice(0, 10) ?? "—"}</span> },
-            { key: "summary", title: "Итог", render: (s: any) => (s.summary ? <details><summary>…</summary><JsonView value={s.summary} /></details> : "—") },
+            { key: "summary", title: "Итог", render: (s: any) => (s.summary && Object.keys(s.summary).length ? <details><summary>JSON</summary><JsonView value={s.summary} /></details> : "—") },
+            { key: "errors", title: "Ошибки", render: (s: any) => (s.errors?.length ? <details><summary>{s.errors.length}</summary><pre className="small" style={{ whiteSpace: "pre-wrap" }}>{s.errors.join("\n")}</pre></details> : "—") },
           ]}
         />
       )}
@@ -639,5 +659,40 @@ function RepoDetail({ repo }: { repo: any }) {
         />
       )}
     </Card>
+  );
+}
+
+function topList(m: Record<string, number> | undefined, n = 8) {
+  const e = Object.entries(m ?? {}).sort((a, b) => b[1] - a[1]).slice(0, n);
+  return e.length ? e.map(([k, v]) => `${k} (${v})`).join(", ") : "—";
+}
+
+const CATEGORY_RU: Record<string, string> = {
+  SOURCE: "код", TEST: "тесты", CONFIG: "конфиги", DOC: "документация", MIGRATION: "миграции", SCHEMA: "схемы БД",
+  MANIFEST: "манифесты зависимостей", OTHER: "прочее", EXCLUDED_SECRET: "исключены (секреты)",
+};
+
+function ScanSummary({ scan }: { scan: any }) {
+  const s = scan.summary ?? {};
+  const cats = Object.fromEntries(Object.entries(s.categories ?? {}).map(([k, v]) => [CATEGORY_RU[k] ?? k, v as number]));
+  return (
+    <div className="card" style={{ margin: "8px 0", padding: 12 }}>
+      <b>Результат анализа</b> <span className="muted small">от {fmtDate(scan.finished_at ?? scan.created_at)}, commit <span className="mono">{scan.commit_sha?.slice(0, 10) ?? "—"}</span></span>
+      {s.note && <div className="alert warn" style={{ margin: "8px 0" }}>{s.note}</div>}
+      <KV
+        items={[
+          ["Файлов", s.files ?? "—"],
+          ["Языки", topList(s.languages)],
+          ["Фреймворки", s.frameworks?.length ? s.frameworks.join(", ") : "не определены"],
+          ["Зависимостей", s.dependencies_count ?? 0],
+          ["Символов в коде", `${s.symbols ?? 0} (${topList(s.symbol_kinds)})`],
+          ["HTTP-маршрутов", s.routes ?? 0],
+          ["Основные папки", topList(s.top_directories)],
+          ["Категории файлов", topList(cats, 12)],
+          ["Исключено файлов с секретами", s.excluded_secret_files ?? 0],
+        ]}
+      />
+      {scan.status === "PARTIAL" && <p className="muted small">Часть файлов не удалось разобрать — подробности в колонке «Ошибки».</p>}
+    </div>
   );
 }
