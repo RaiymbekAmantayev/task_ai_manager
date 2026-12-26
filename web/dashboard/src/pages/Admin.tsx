@@ -829,24 +829,34 @@ function sshParts(url: string) {
 function SSHSetup({ repo, onResetHostKey }: { repo: any; onResetHostKey: () => void }) {
   const [open, setOpen] = useState(!repo.last_scanned_sha);
   const p = sshParts(repo.url);
-  const line = `restrict,command="/usr/lib/openssh/sftp-server -R" ${repo.ssh_public_key ?? ""}`;
+  const pub = repo.ssh_public_key ?? "";
   const home = `/home/${p.user}`;
   const script = [
-    `# 1. Отдельный пользователь без пароля`,
-    `sudo adduser --disabled-password --gecos "" ${p.user}`,
+    `# Работает на Ubuntu/Debian и AlmaLinux/Rocky/CentOS. Выполнять под пользователем с sudo.`,
+    `CODE_DIR=${p.path}`,
+    `READER=${p.user}`,
     ``,
-    `# 2. Право читать только папку с кодом (нужен пакет acl: sudo apt install acl)`,
-    `sudo setfacl -R -m u:${p.user}:rX ${p.path}`,
-    `sudo setfacl -R -d -m u:${p.user}:rX ${p.path}`,
-    `# доступ к родительским папкам только «пройти», без просмотра`,
-    `d=$(dirname ${p.path}); while [ "$d" != "/" ]; do sudo setfacl -m u:${p.user}:x "$d"; d=$(dirname "$d"); done`,
-    `# запретить чтение .env и ключей даже на уровне сервера`,
-    `sudo find ${p.path} \\( -name ".env" -o -name ".env.*" ! -name ".env.example" -o -name "*.key" -o -name "*.pem" \\) -exec setfacl -m u:${p.user}:--- {} +`,
+    `# 1. Отдельный пользователь без пароля (войти по паролю под ним нельзя)`,
+    `id "$READER" >/dev/null 2>&1 || sudo useradd -m -s /bin/bash "$READER"`,
+    ``,
+    `# 2. Право читать только папку с кодом`,
+    `command -v setfacl >/dev/null || { command -v dnf >/dev/null && sudo dnf install -y acl || sudo apt-get install -y acl; }`,
+    `sudo setfacl -R -m u:$READER:rX "$CODE_DIR"`,
+    `sudo setfacl -R -d -m u:$READER:rX "$CODE_DIR"`,
+    `# родительские папки: только «пройти», без просмотра содержимого`,
+    `d=$(dirname "$CODE_DIR"); while [ "$d" != "/" ]; do sudo setfacl -m u:$READER:x "$d"; d=$(dirname "$d"); done`,
+    `# запретить чтение .env и ключей на уровне сервера`,
+    `sudo find "$CODE_DIR" \\( -name ".env" -o -name ".env.*" ! -name ".env.example" -o -name "*.key" -o -name "*.pem" \\) -exec setfacl -m u:$READER:--- {} +`,
     ``,
     `# 3. Ключ системы: только чтение файлов по SFTP, без команд и туннелей`,
+    `SFTP=$(ls /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server 2>/dev/null | head -1)`,
     `sudo mkdir -p ${home}/.ssh`,
-    `echo '${line}' | sudo tee ${home}/.ssh/authorized_keys`,
-    `sudo chown -R ${p.user}: ${home}/.ssh && sudo chmod 700 ${home}/.ssh && sudo chmod 600 ${home}/.ssh/authorized_keys`,
+    `echo "restrict,command=\\"$SFTP -R\\" ${pub}" | sudo tee ${home}/.ssh/authorized_keys`,
+    `sudo chown -R $READER: ${home}/.ssh && sudo chmod 700 ${home}/.ssh && sudo chmod 600 ${home}/.ssh/authorized_keys`,
+    `command -v restorecon >/dev/null && sudo restorecon -R ${home}/.ssh || true   # SELinux (AlmaLinux)`,
+    ``,
+    `# 4. Проверка: должно вывести "OK: .env закрыт"`,
+    `sudo -u $READER test -r "$CODE_DIR/.env" && echo "ВНИМАНИЕ: .env читается" || echo "OK: .env закрыт"`,
   ].join("\n");
   return (
     <div className="card" style={{ margin: "8px 0", padding: 12 }}>
@@ -868,10 +878,9 @@ function SSHSetup({ repo, onResetHostKey }: { repo: any; onResetHostKey: () => v
             Выполните на сервере под администратором (sudo). Система получит право только <b>читать файлы</b> в папке <span className="mono">{p.path}</span> по SFTP: запускать команды, писать файлы и открывать туннели этим ключом нельзя.
             Файлы .env, ключи и сертификаты система не скачивает, а последние команды закрывают их и на уровне сервера.
           </p>
-          <textarea readOnly value={script} rows={16} className="mono small" style={{ width: "100%" }} onFocus={(e) => e.currentTarget.select()} />
+          <textarea readOnly value={script} rows={22} className="mono small" style={{ width: "100%" }} onFocus={(e) => e.currentTarget.select()} />
           <p className="muted small">
-            Если на сервере CentOS/RHEL/Alma, путь к sftp-server другой: замените <span className="mono">/usr/lib/openssh/sftp-server</span> на <span className="mono">/usr/libexec/openssh/sftp-server</span>
-            (проверить: <span className="mono">ls /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server</span>). Порт SSH {p.port} должен быть доступен с этого компьютера.
+            Скрипт сам определяет систему (Ubuntu/Debian или AlmaLinux/CentOS) и путь к sftp-server. Порт SSH {p.port} должен быть доступен с этого компьютера.
             Затем нажмите «Сканировать».
           </p>
           <Field label="Только публичный ключ (если добавляете вручную)">
