@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net"
 	"strings"
@@ -25,6 +26,11 @@ func NewAnthropic(apiKey string) *AnthropicProvider {
 func (p *AnthropicProvider) Code() string { return "ANTHROPIC" }
 
 func (p *AnthropicProvider) Complete(ctx context.Context, req Request) (*Response, error) {
+	var content []anthropic.ContentBlockParamUnion
+	for _, img := range req.Images {
+		content = append(content, anthropic.NewImageBlockBase64(img.MediaType, base64.StdEncoding.EncodeToString(img.Data)))
+	}
+	content = append(content, anthropic.NewTextBlock(req.Prompt))
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(req.Model),
 		MaxTokens: int64(req.MaxTokens),
@@ -33,7 +39,7 @@ func (p *AnthropicProvider) Complete(ctx context.Context, req Request) (*Respons
 			CacheControl: anthropic.NewCacheControlEphemeralParam(),
 		}},
 		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(req.Prompt)),
+			anthropic.NewUserMessage(content...),
 		},
 	}
 	if req.Thinking {

@@ -26,8 +26,10 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/projects"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/requirements"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/secrets"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/serverdb"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/specifications"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/support"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/taskimages"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/tasks"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/users"
 )
@@ -39,6 +41,7 @@ type Options struct {
 	EncryptionKeyID string
 	SessionTTL      int64 // seconds
 	CookieSecure    bool
+	WebOwnerOnly    bool // only the OWNER may sign in to the dashboard
 	DataDir         string
 	DockerProxyURL  string
 	// AIProvider is nil when AI is disabled; the core works without it (Fallback Mode).
@@ -72,6 +75,8 @@ type App struct {
 	Intelligence     *intelligence.Service
 	AI               *ai.Service
 	Support          *support.Service
+	ServerDB         *serverdb.Service
+	TaskImages       *taskimages.Service
 }
 
 func New(db *database.DB, log *slog.Logger, o Options) (*App, error) {
@@ -85,10 +90,13 @@ func New(db *database.DB, log *slog.Logger, o Options) (*App, error) {
 	a.Perms = permissions.New(db, a.Audit)
 	a.Secrets = secrets.New(db, cipher)
 	a.Users = users.New(db, a.Perms, a.Audit)
+	a.ServerDB = serverdb.New(db, a.Secrets, a.Perms, a.Audit)
 	a.Notify = notifications.New(db, log, o.BaseURL)
 	a.Auth = auth.New(db, a.Users, a.Audit, nil, durationSeconds(o.SessionTTL), o.CookieSecure, o.BaseURL)
+	a.Auth.OwnerOnly = o.WebOwnerOnly
 	a.Projects = projects.New(db, a.Perms, a.Audit, a.Secrets)
 	a.Tasks = tasks.New(db, a.Perms, a.Audit, a.Projects, a.Notify)
+	a.TaskImages = taskimages.New(db, a.Tasks, o.DataDir)
 	a.Customers = customers.New(db, a.Perms, a.Audit)
 	a.Specs = specifications.New(db, a.Perms, a.Audit, a.Notify)
 	a.Specs.RecordTaskEvent = a.Tasks.RecordEvent
@@ -130,6 +138,7 @@ func (a *App) RegisterJobs() {
 	a.Jobs.Every("auth.cleanup", seconds(3600), a.Auth.Cleanup)
 	a.Jobs.Every("customer_approval.expire", seconds(300), a.CustomerApproval.ExpireDue)
 	a.Jobs.Every("approvals.expire", seconds(300), a.Approvals.ExpireDue)
+	a.Jobs.Every("task_images.cleanup", seconds(3600), a.TaskImages.Cleanup)
 	a.Jobs.Every("ai.queue", seconds(3), a.AI.ProcessQueue)
 	a.Jobs.Every("ai.reservations", seconds(600), a.AI.ExpireReservations)
 }

@@ -17,12 +17,17 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/audit"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/auth"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/customerapproval"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/intake"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/investigations"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/permissions"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/actor"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/apperr"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/database"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/projects"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/requirements"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/serverdb"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/support"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/taskimages"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/tasks"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/users"
 )
@@ -40,6 +45,11 @@ type Deps struct {
 	Approvals        *approvals.Service
 	AI               *ai.Service
 	Support          *support.Service // nil-safe: conversation log and AI answers
+	Intake           *intake.Service  // nil: free messages are not turned into tasks
+	Requirements     *requirements.Service
+	Investigations   *investigations.Service // nil: no investigations from chat
+	ServerDB         *serverdb.Service       // nil: server databases are not read
+	TaskImages       *taskimages.Service     // nil: pictures are not kept
 	BaseURL          string
 }
 
@@ -55,6 +65,10 @@ type Bot struct {
 	// Contacts are not users, so this short-lived state is kept in memory.
 	pendingComments map[int64]pendingComment
 	limiter         map[int64][]time.Time
+	drafts          map[int64]*draft // task proposals by Telegram user id
+	contactAI       map[string]int   // AI classifications per contact and pictures per sender, per day
+	pictures        map[int64]picture
+	shots           map[int64][]ai.Image // pictures of the message being handled, by sender
 }
 
 type pendingComment struct {
@@ -64,7 +78,8 @@ type pendingComment struct {
 }
 
 func New(client *Client, d Deps) *Bot {
-	return &Bot{d: d, client: client, pendingComments: map[int64]pendingComment{}, limiter: map[int64][]time.Time{}}
+	return &Bot{d: d, client: client, pendingComments: map[int64]pendingComment{}, limiter: map[int64][]time.Time{},
+		drafts: map[int64]*draft{}, contactAI: map[string]int{}, pictures: map[int64]picture{}, shots: map[int64][]ai.Image{}}
 }
 
 // Username returns the bot username (after Start), used to build invite links.
@@ -138,7 +153,7 @@ func (b *Bot) Run(ctx context.Context) {
 		b.mu.Lock()
 		b.lastPoll, b.lastErr = time.Now(), ""
 		b.mu.Unlock()
-		for _, u := range ups {
+		for _, u := range groupAlbums(ups) {
 			b.handleUpdate(ctx, u)
 			if _, err := b.d.DB.Pool.Exec(ctx, `UPDATE telegram_state SET next_offset=$1, updated_at=now() WHERE id=1 AND next_offset < $1`, u.UpdateID+1); err != nil {
 				b.d.Log.Error("telegram: save offset", "err", err)
@@ -182,7 +197,7 @@ func (b *Bot) handleUpdate(ctx context.Context, u Update) {
 				status, errText = "FAILED", fmt.Sprint("panic: ", r)
 			}
 		}()
-		hctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		hctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 		defer cancel()
 		var herr error
 		switch kind {
@@ -335,12 +350,37 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) error {
 	if cmd == "/cancel" {
 		b.mu.Lock()
 		delete(b.pendingComments, from.ID)
+		delete(b.drafts, from.ID)
 		b.mu.Unlock()
+	}
+
+	// Pictures are read only for staff and known customer contacts.
+	if registered || party.ContactID != nil {
+		var userID *uuid.UUID
+		mctx := actor.System(ctx)
+		if registered {
+			userID, mctx = &u.ID, b.userCtx(ctx, u)
+		}
+		var handled bool
+		if text, handled, err = b.readMedia(mctx, m, userID, text); handled || err != nil {
+			return err
+		}
+		if cmd == "" {
+			cmd, arg = splitCommand(text)
+		}
 	}
 
 	if !registered {
 		// A customer (or anyone, if the OWNER allowed it) asking a question: the AI answers from the
 		// services knowledge base, or the question goes to the OWNER.
+		if cmd == "" && text != "" && b.d.Support != nil && party.ContactID != nil {
+			if handled, err := b.answerDraft(ctx, chat, from.ID, nil, text); handled || err != nil {
+				return err
+			}
+			if handled, err := b.contactMessage(ctx, chat, from.ID, *party.ContactID, text); handled || err != nil {
+				return err
+			}
+		}
 		if cmd == "" && text != "" && b.d.Support != nil {
 			handled, err := b.d.Support.HandleQuestion(ctx, chat, party, text, inMsgID)
 			if handled || err != nil {
@@ -385,6 +425,9 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) error {
 		return b.taskStatus(uctx, chat, arg)
 	case "/login":
 		link, err := b.d.Auth.CreateLoginLink(uctx, u.ID, 10*time.Minute)
+		if ae := apperr.As(err); ae != nil && ae.Status < 500 {
+			return b.send(ctx, chat, "Вход закрыт: "+ae.Message+".", nil)
+		}
 		if err != nil {
 			return err
 		}
@@ -408,15 +451,26 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) error {
 		}
 		return b.send(ctx, chat, "AI-ответы по сервисам выключены или база знаний пуста. Настройка: Dashboard → Сервисы.", nil)
 	case "":
+		if handled, err := b.addendum(uctx, m, text); handled || err != nil {
+			return err
+		}
 		if c, _ := b.activeConv(uctx, u.ID); c != nil {
 			return b.dialogInput(uctx, chat, u, c, text)
+		}
+		if text != "" {
+			if handled, err := b.answerDraft(uctx, chat, from.ID, &u.ID, text); handled || err != nil {
+				return err
+			}
+			if handled, err := b.staffMessage(uctx, chat, from.ID, u, text); handled || err != nil {
+				return err
+			}
 		}
 		if text != "" && b.d.Support != nil {
 			if handled, err := b.d.Support.HandleQuestion(uctx, chat, party, text, inMsgID); handled || err != nil {
 				return err
 			}
 		}
-		return b.send(ctx, chat, "Не понял сообщение. Команды: /help", nil)
+		return b.send(ctx, chat, "Не понял сообщение. Опишите, что нужно сделать, одним сообщением или используйте /help.", nil)
 	default:
 		return b.send(ctx, chat, "Неизвестная команда. Список команд: /help", nil)
 	}
@@ -439,8 +493,9 @@ func splitCommand(text string) (string, string) {
 }
 
 func helpText(u *users.User) string {
-	return "Здравствуйте, " + u.DisplayName + "!\n\nКоманды:\n" +
+	return "Здравствуйте, " + u.DisplayName + "!\n\nНапишите обычным сообщением, что нужно сделать: я определю проект и систему и предложу создать задачу.\n\nКоманды:\n" +
 		"/bug — сообщить об ошибке\n/feature — новая функция\n/task — общая задача\n" +
+		"Дополнить задачу: ответьте на сообщение о ней или начните с номера, например «CRM-2: то же самое на другом уроке».\n" +
 		"/my — мои задачи\n/status KEY-42 — статус задачи\n/approvals — ожидающие согласования\n" +
 		"/ask вопрос — спросить AI о наших сервисах\n/budget — AI-бюджет\n/login — ссылка для входа в Dashboard\n/cancel — прервать диалог\n/help — справка"
 }
@@ -450,8 +505,8 @@ func (b *Bot) redeem(ctx context.Context, chat int64, from *User, token string) 
 	if err != nil {
 		b.d.Audit.DeniedTelegram(ctx, from.ID, "invitation.redeem")
 		msg := "Приглашение недействительно или истекло. Попросите новое приглашение."
-		if ae := apperr.As(err); ae != nil && ae.Code == "conflict" {
-			msg = ae.Message
+		if apperr.Is(err, "already_registered") {
+			msg = "Этот Telegram уже зарегистрирован в системе, приглашение вам не нужно. Напишите /help."
 		}
 		return b.send(ctx, chat, msg, nil)
 	}
@@ -570,6 +625,12 @@ func (b *Bot) onCallback(ctx context.Context, q *CallbackQuery) error {
 			return b.send(ctx, chat, prompt, nil)
 		}
 		return nil
+	case "in": // proposal from a free message
+		if len(parts) != 3 {
+			return b.client.AnswerCallback(ctx, q.ID, "")
+		}
+		_ = b.client.AnswerCallback(ctx, q.ID, "")
+		return b.draftCallback(ctx, chat, msgID, q.From.ID, parts[1], parts[2])
 	case "cv": // task dialog
 		u, err := b.d.Users.ByTelegramID(ctx, q.From.ID)
 		if err != nil || u.Status != "ACTIVE" {
@@ -771,9 +832,6 @@ func (b *Bot) createTask(ctx context.Context, chat int64, c *conv) error {
 	}
 	_ = b.endConv(ctx, c.ID, "COMPLETED")
 	msg := fmt.Sprintf("Задача создана: %s — %s\nСтатус: %s\n%s/tasks/%s", t.Key, t.Title, t.Status, b.d.BaseURL, t.ID)
-	if st.Type == "FEATURE" || st.Type == "BUG" {
-		msg += "\n\nРазработка начнётся после подготовки ТЗ и его утверждения заказчиком."
-	}
 	if len(dups) > 0 {
 		msg += "\n\nПохожие задачи:"
 		for i, d := range dups {

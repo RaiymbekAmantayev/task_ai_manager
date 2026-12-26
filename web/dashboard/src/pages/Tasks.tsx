@@ -5,6 +5,7 @@ import { useAuth } from "../auth";
 import { Badge, Card, ErrorBox, Field, KV, L, Modal, Notice, Page, Select, Table, Tabs, useAction, useLoad } from "../ui";
 import { PRIORITIES, ProjectPicker, TASK_STATUSES, TASK_TYPES } from "./common";
 import { AIPanel } from "./AI";
+import { Board } from "./Board";
 
 export function TasksPage() {
   const [params] = useSearchParams();
@@ -12,12 +13,24 @@ export function TasksPage() {
   const list = useLoad(() => api.get("/tasks" + qs({ ...filter, mine: filter.mine || undefined, limit: 200 })), [JSON.stringify(filter)]);
   const [open, setOpen] = useState(false);
   const { can } = useAuth();
+  const [view, setView] = useState(localStorage.getItem("tasks-view") ?? "board");
+  const show = (v: string) => {
+    localStorage.setItem("tasks-view", v);
+    setView(v);
+    if (v === "board") setFilter({ ...filter, status: "" }); // the columns are the statuses
+  };
 
   return (
-    <Page title="Задачи" actions={can("can_create_tasks") && <button onClick={() => setOpen(true)}>Новая задача</button>}>
+    <Page title="Задачи" actions={
+      <>
+        <button className={view === "board" ? "" : "secondary"} onClick={() => show("board")}>Доска</button>
+        <button className={view === "list" ? "" : "secondary"} onClick={() => show("list")}>Список</button>
+        {can("can_create_tasks") && <button onClick={() => setOpen(true)}>Новая задача</button>}
+      </>
+    }>
       <div className="filters">
         <ProjectPicker value={filter.project_id} onChange={(v) => setFilter({ ...filter, project_id: v })} />
-        <Select value={filter.status} onChange={(v) => setFilter({ ...filter, status: v })} options={TASK_STATUSES} placeholder="Любой статус" />
+        {view === "list" && <Select value={filter.status} onChange={(v) => setFilter({ ...filter, status: v })} options={TASK_STATUSES} placeholder="Любой статус" />}
         <Select value={filter.type} onChange={(v) => setFilter({ ...filter, type: v })} options={TASK_TYPES} placeholder="Любой тип" />
         <input placeholder="Поиск" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
         <label className="check">
@@ -25,9 +38,16 @@ export function TasksPage() {
         </label>
       </div>
       <ErrorBox error={list.error} />
-      <Card>
-        <TaskTable rows={list.data?.items} />
-      </Card>
+      {view === "board" ? (
+        <>
+          {list.data?.items?.length === 200 && <p className="muted small">Показаны 200 задач. Выберите проект, чтобы увидеть остальные.</p>}
+          <Board tasks={list.data?.items ?? []} onChange={list.reload} />
+        </>
+      ) : (
+        <Card>
+          <TaskTable rows={list.data?.items} />
+        </Card>
+      )}
       {open && <NewTaskModal defaultProject={filter.project_id} onClose={() => setOpen(false)} />}
     </Page>
   );
@@ -92,11 +112,31 @@ function NewTaskModal({ defaultProject, onClose }: { defaultProject: string; onC
           <Select value={form.priority} onChange={(v) => setForm({ ...form, priority: v })} options={PRIORITIES} />
         </Field>
       </div>
-      <p className="muted small">BUG / FEATURE / IMPROVEMENT нельзя взять в работу без утверждённого заказчиком ТЗ.</p>
+      <p className="muted small">Внутренней задаче ТЗ не нужно. Если к задаче привязано ТЗ или она из обращения заказчика, нужно утверждение заказчика.</p>
       <button disabled={act.busy || !form.project_id || !form.title.trim()} onClick={submit}>
         Создать
       </button>
     </Modal>
+  );
+}
+
+/** Screenshots of the task. After it is closed they stay for 10 days and are then deleted. */
+function Pictures({ taskId, status }: { taskId: string; status: string }) {
+  const list = useLoad(() => api.get(`/tasks/${taskId}/images`), [taskId, status]);
+  const images: any[] = list.data ?? [];
+  if (!images.length) return null;
+  const deleteAt = images[0].delete_at;
+  return (
+    <Card title="Скриншоты">
+      <div className="section-body">
+        {deleteAt && <p className="muted">В архиве, будут удалены {fmtDate(deleteAt)}</p>}
+        {images.map((i) => (
+          <a key={i.id} href={`/api/v1/tasks/${taskId}/images/${i.id}`} target="_blank" rel="noreferrer">
+            <img src={`/api/v1/tasks/${taskId}/images/${i.id}`} alt="Скриншот" style={{ maxWidth: "100%", maxHeight: 240, marginRight: 8 }} />
+          </a>
+        ))}
+      </div>
+    </Card>
   );
 }
 
@@ -208,6 +248,7 @@ export function TaskPage() {
           <Card title="Описание">
             <div className="section-body">{task.description || <span className="muted">нет описания</span>}</div>
           </Card>
+          <Pictures taskId={id} status={task.status} />
           <Checklist taskId={id} items={t.data.checklist ?? []} onDone={t.reload} />
           <Card title="Зависимости">
             <Table

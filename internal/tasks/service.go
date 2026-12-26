@@ -60,7 +60,8 @@ const taskSelect = `SELECT t.id, t.project_id, p.key AS project_key, t.number, p
 	au.display_name AS assignee_name, t.execution_mode, t.parent_task_id, t.specification_id,
 	coalesce(fs.approved_version_id IS NOT NULL, false) AS spec_approved, t.investigation_id, t.customer_request_id,
 	t.emergency_authorization_id, t.git_branch, t.commit_sha, t.pull_request_url, t.source_channel, t.version,
-	t.created_at, t.updated_at, t.closed_at, (t.type = ANY(ps.spec_required_task_types)) AS spec_required
+	t.created_at, t.updated_at, t.closed_at, (t.type = ANY(ps.spec_required_task_types)
+		AND (t.customer_request_id IS NOT NULL OR t.specification_id IS NOT NULL)) AS spec_required
 	FROM tasks t JOIN projects p ON p.id=t.project_id JOIN users cu ON cu.id=t.creator_id
 	LEFT JOIN users au ON au.id=t.assignee_id LEFT JOIN feature_specs fs ON fs.id=t.specification_id
 	LEFT JOIN project_settings ps ON ps.project_id=t.project_id`
@@ -466,9 +467,9 @@ func (s *Service) Transition(ctx context.Context, id uuid.UUID, to, reason strin
 		// Lock and re-read inside the transaction.
 		var status, typ string
 		var before *string
-		var specID, emergencyID *uuid.UUID
-		if err := s.db.Q(ctx).QueryRow(ctx, `SELECT status, type, status_before_block, specification_id, emergency_authorization_id FROM tasks WHERE id=$1 FOR UPDATE`, id).
-			Scan(&status, &typ, &before, &specID, &emergencyID); err != nil {
+		var specID, emergencyID, requestID *uuid.UUID
+		if err := s.db.Q(ctx).QueryRow(ctx, `SELECT status, type, status_before_block, specification_id, emergency_authorization_id, customer_request_id FROM tasks WHERE id=$1 FOR UPDATE`, id).
+			Scan(&status, &typ, &before, &specID, &emergencyID, &requestID); err != nil {
 			return err
 		}
 		bb := ""
@@ -498,7 +499,13 @@ func (s *Service) Transition(ctx context.Context, id uuid.UUID, to, reason strin
 				return err
 			}
 		}
-		okGate, why := GateDecision(typ, to, settings.SpecRequiredTaskTypes, approved, emergency)
+		// The gate protects work ordered by a customer. An internal task needs no specification
+		// unless one was linked to it.
+		required := settings.SpecRequiredTaskTypes
+		if requestID == nil && specID == nil {
+			required = nil
+		}
+		okGate, why := GateDecision(typ, to, required, approved, emergency)
 		if !okGate {
 			e := apperr.Rule(why, "task requires a specification APPROVED by the customer before development")
 			if why == "emergency_requires_post_incident_spec" {

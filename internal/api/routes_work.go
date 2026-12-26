@@ -524,6 +524,33 @@ func (a *API) workRoutes(r chi.Router) {
 			deps, _ := a.app.Tasks.Dependencies(r.Context(), tid)
 			return map[string]any{"task": t, "checklist": checklist, "dependencies": deps}, nil
 		}))
+		r.Get("/images", a.ok(func(r *http.Request) (any, error) {
+			tid, err := taskID(r)
+			if err != nil {
+				return nil, err
+			}
+			return one(a.app.TaskImages.List(r.Context(), tid))
+		}))
+		r.Get("/images/{image}", func(w http.ResponseWriter, r *http.Request) {
+			tid, err := taskID(r)
+			var img uuid.UUID
+			if err == nil {
+				img, err = id(r, "image")
+			}
+			var data []byte
+			var mediaType string
+			if err == nil {
+				data, mediaType, err = a.app.TaskImages.Open(r.Context(), tid, img)
+			}
+			if err != nil {
+				httpx.Error(w, r, a.log, err)
+				return
+			}
+			w.Header().Set("Content-Type", mediaType)
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = w.Write(data)
+		})
 		r.Patch("/", a.ok(func(r *http.Request) (any, error) {
 			tid, err := taskID(r)
 			if err != nil {

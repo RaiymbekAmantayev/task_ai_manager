@@ -100,11 +100,33 @@ type Chat struct {
 }
 
 type Message struct {
-	MessageID int64  `json:"message_id"`
-	From      *User  `json:"from"`
-	Chat      Chat   `json:"chat"`
-	Text      string `json:"text"`
-	Caption   string `json:"caption"`
+	MessageID int64    `json:"message_id"`
+	From      *User    `json:"from"`
+	Chat      Chat     `json:"chat"`
+	Text      string   `json:"text"`
+	Caption   string   `json:"caption"`
+	ReplyTo   *Message `json:"reply_to_message"`
+	// Attachments. Photo holds the same picture in several sizes.
+	MediaGroupID string      `json:"media_group_id"`
+	Photo        []PhotoSize `json:"photo"`
+	Document     *Attachment `json:"document"`
+	Video        *Attachment `json:"video"`
+	VideoNote    *Attachment `json:"video_note"`
+	Voice        *Attachment `json:"voice"`
+	Album        []*Message  `json:"-"` // the other pictures of the same album
+}
+
+type PhotoSize struct {
+	FileID   string `json:"file_id"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	FileSize int64  `json:"file_size"`
+}
+
+type Attachment struct {
+	FileID   string `json:"file_id"`
+	MimeType string `json:"mime_type"`
+	FileSize int64  `json:"file_size"`
 }
 
 type CallbackQuery struct {
@@ -143,6 +165,30 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 	err := c.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": timeoutSec,
 		"allowed_updates": []string{"message", "callback_query"}}, &ups)
 	return ups, err
+}
+
+// Download returns the content of a file sent to the bot, at most limit bytes.
+func (c *Client) Download(ctx context.Context, fileID string, limit int64) ([]byte, error) {
+	var f struct {
+		FilePath string `json:"file_path"`
+	}
+	if err := c.call(ctx, "getFile", map[string]any{"file_id": fileID}, &f); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/file/bot"+c.token+"/"+f.FilePath, nil)
+	if err != nil {
+		return nil, errors.New("telegram: cannot build request")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, errors.New("telegram: network error downloading a file") // no URL: it contains the token
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || resp.StatusCode != http.StatusOK || int64(len(data)) > limit {
+		return nil, errors.New("telegram: cannot download the file")
+	}
+	return data, nil
 }
 
 func (c *Client) DeleteWebhook(ctx context.Context) error {

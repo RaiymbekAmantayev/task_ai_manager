@@ -20,8 +20,15 @@ type Request struct {
 	Model     string
 	System    string
 	Prompt    string
+	Images    []Image // shown to the model before the prompt
 	MaxTokens int
 	Thinking  bool // adaptive thinking for COMPLEX-tier operations
+}
+
+// Image is a picture for the model to read.
+type Image struct {
+	MediaType string // image/jpeg | image/png
+	Data      []byte
 }
 
 type Response struct {

@@ -12,17 +12,22 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // Asia/Almaty and other zones without OS tzdata (distroless image)
 
+	"github.com/google/uuid"
+
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/ai"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/api"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/app"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/intake"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/actor"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/config"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/database"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/logging"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/serverdb"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/telegram"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/users"
 	"github.com/RaiymbekAmantayev/task_ai_manager/migrations"
@@ -39,6 +44,9 @@ Commands:
   login-link        print a one-time dashboard login link: [--telegram-id N] (default: OWNER)
   create-invite     create an invitation: --role DEVELOPER --name "Name" [--telegram-id N]
   check-telegram    verify the bot token (getMe) and print the bot username
+  server-db-add     let investigations read a server database; prints the setup script for that server:
+                    --project KEY --kind ltcbot|attendance --host HOST [--port 22]
+  server-db-check   connect to every configured server database and report whether it answers
   version           print version
 `
 
@@ -67,6 +75,10 @@ func main() {
 		err = loginLink(args)
 	case "create-invite":
 		err = createInvite(args)
+	case "server-db-add":
+		err = serverDBAdd(args)
+	case "server-db-check":
+		err = serverDBCheck()
 	case "check-telegram":
 		err = checkTelegram()
 	case "version":
@@ -115,6 +127,7 @@ func buildApp(cfg *config.Config, db *database.DB, log *slog.Logger) (*app.App, 
 		EncryptionKeyID: cfg.EncryptionKeyID,
 		SessionTTL:      int64(cfg.SessionTTL.Seconds()),
 		CookieSecure:    cfg.CookieSecure,
+		WebOwnerOnly:    cfg.WebOwnerOnly,
 		DataDir:         cfg.DataDir,
 		DockerProxyURL:  cfg.DockerProxyURL,
 		AIProvider:      provider,
@@ -172,9 +185,13 @@ func serve() error {
 
 	var bot *telegram.Bot
 	if cfg.TelegramEnabled {
+		in := intake.New(db, a.AI)
+		in.DataDir = cfg.DataDir
 		bot = telegram.New(telegram.NewClient(cfg.TelegramBotToken, cfg.TelegramAPIBase), telegram.Deps{
 			DB: db, Log: log, Audit: a.Audit, Perms: a.Perms, Users: a.Users, Auth: a.Auth, Projects: a.Projects, Tasks: a.Tasks,
-			CustomerApproval: a.CustomerApproval, Approvals: a.Approvals, AI: a.AI, Support: a.Support, BaseURL: cfg.BaseURL})
+			CustomerApproval: a.CustomerApproval, Approvals: a.Approvals, AI: a.AI, Support: a.Support,
+			Intake: in, Requirements: a.Requirements, Investigations: a.Investigations, ServerDB: a.ServerDB, TaskImages: a.TaskImages,
+			BaseURL: cfg.BaseURL})
 		ictx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		err := bot.Init(ictx)
 		cancel()
@@ -301,6 +318,68 @@ func loginLink(args []string) error {
 		}
 		fmt.Println("One-time login link (valid 15 minutes):")
 		fmt.Println(link)
+		return nil
+	})
+}
+
+func serverDBAdd(args []string) error {
+	fs := flag.NewFlagSet("server-db-add", flag.ExitOnError)
+	project := fs.String("project", "", "project key")
+	kind := fs.String("kind", "", "ltcbot | attendance")
+	host := fs.String("host", "", "server address")
+	port := fs.Int("port", 22, "SSH port")
+	_ = fs.Parse(args)
+	return withDB(func(ctx context.Context, cfg *config.Config, db *database.DB, log *slog.Logger) error {
+		if _, err := db.Migrate(ctx, migrations.FS); err != nil {
+			return err
+		}
+		a, err := buildApp(cfg, db, log)
+		if err != nil {
+			return err
+		}
+		octx, _, err := ownerCtx(ctx, db)
+		if err != nil {
+			return err
+		}
+		script, err := a.ServerDB.Add(octx, *project, *kind, *host, *port)
+		if err != nil {
+			return err
+		}
+		fmt.Print(script)
+		return nil
+	})
+}
+
+// serverDBCheck reports only whether each database answers: records are not printed.
+func serverDBCheck() error {
+	return withDB(func(ctx context.Context, cfg *config.Config, db *database.DB, log *slog.Logger) error {
+		a, err := buildApp(cfg, db, log)
+		if err != nil {
+			return err
+		}
+		octx, _, err := ownerCtx(ctx, db)
+		if err != nil {
+			return err
+		}
+		list, err := a.Projects.List(octx, "ACTIVE")
+		if err != nil {
+			return err
+		}
+		ids := make([]uuid.UUID, 0, len(list))
+		for _, p := range list {
+			ids = append(ids, p.ID)
+		}
+		results, err := a.ServerDB.Lookup(octx, ids, serverdb.Query{})
+		if err != nil {
+			return err
+		}
+		for _, r := range results {
+			if r.Err != nil {
+				fmt.Printf("%s: ERROR %v\n", r.Title, r.Err)
+				continue
+			}
+			fmt.Printf("%s: OK (%d lines)\n", r.Title, strings.Count(r.Text, "\n"))
+		}
 		return nil
 	})
 }

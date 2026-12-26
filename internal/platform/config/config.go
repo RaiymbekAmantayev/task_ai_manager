@@ -20,6 +20,7 @@ type Config struct {
 	EncryptionKeyID string
 	SessionTTL      time.Duration
 	CookieSecure    bool
+	WebOwnerOnly    bool
 	StaticDir       string
 	DataDir         string
 	LogLevel        string
@@ -90,6 +91,7 @@ func Load() (*Config, error) {
 		c.EncryptionKey = key
 	}
 
+	c.WebOwnerOnly = envBool("WEB_OWNER_ONLY", true)
 	c.CookieSecure = envBool("COOKIE_SECURE", strings.HasPrefix(c.BaseURL, "https://"))
 
 	c.TelegramEnabled = envBool("TELEGRAM_ENABLED", false)

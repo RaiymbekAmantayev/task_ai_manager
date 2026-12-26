@@ -4,6 +4,7 @@ import { api, fmtDate } from "../api";
 import { useAuth } from "../auth";
 import { Badge, Card, ErrorBox, Field, KV, L, Modal, Notice, Page, Select, Table, Tabs, useAction, useLoad } from "../ui";
 import { EXECUTION_POLICIES, ROLES, TASK_TYPES } from "./common";
+import { Board } from "./Board";
 
 export function ProjectsPage() {
   const { can } = useAuth();
@@ -38,7 +39,7 @@ export function ProjectsPage() {
             { key: "name", title: "Название" },
             { key: "environment", title: "Среда" },
             { key: "status", title: "Статус", render: (p: any) => <Badge value={p.status} /> },
-            { key: "kanban", title: "", render: (p: any) => <L to={`/projects/${p.id}/kanban`}>Kanban</L> },
+            { key: "kanban", title: "", render: (p: any) => <L to={`/projects/${p.id}/kanban`}>Доска</L> },
           ]}
         />
       </Card>
@@ -82,7 +83,7 @@ export function ProjectPage() {
       title={`${pr.key} — ${pr.name}`}
       actions={
         <>
-          <L to={`/projects/${id}/kanban`}>Kanban</L>
+          <L to={`/projects/${id}/kanban`}>Доска</L>
         </>
       }
     >
@@ -330,73 +331,13 @@ function Policies({ projectId }: { projectId: string }) {
 
 export function KanbanPage() {
   const { id = "" } = useParams();
-  const board = useLoad(() => api.get(`/projects/${id}/kanban`), [id]);
+  const tasks = useLoad(() => api.get(`/tasks?project_id=${id}&limit=200`), [id]);
   const project = useLoad(() => api.get(`/projects/${id}`), [id]);
-  const act = useAction();
-  const [reasonFor, setReasonFor] = useState<{ task: any; to: string } | null>(null);
-  const [reason, setReason] = useState("");
-
-  const move = async (task: any, to: string, why = "") => {
-    await act.run(() => api.post(`/tasks/${task.id}/transitions`, { to, reason: why }));
-    board.reload();
-  };
 
   return (
-    <Page title={`Kanban: ${project.data?.name ?? ""}`} actions={<L to={`/tasks?project_id=${id}`}>Список задач</L>}>
-      <ErrorBox error={act.error || board.error} />
-      <div className="kanban">
-        {(board.data?.statuses ?? []).map((st: string) => (
-          <div key={st} className="kanban-col">
-            <div className="kanban-head">
-              <Badge value={st} /> <span className="muted">{board.data.columns[st]?.length ?? 0}</span>
-            </div>
-            {(board.data.columns[st] ?? []).map(({ task, allowed_transitions }: any) => (
-              <div key={task.id} className="kanban-card">
-                <L to={`/tasks/${task.id}`}>{task.key}</L> <Badge value={task.priority} />
-                <div>{task.title}</div>
-                <div className="muted small">
-                  {task.type}
-                  {task.spec_required && !task.spec_approved && " · нужно утверждённое ТЗ"}
-                </div>
-                {allowed_transitions?.length > 0 && (
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      const to = e.target.value;
-                      if (to === "BLOCKED" || to === "CANCELLED") setReasonFor({ task, to });
-                      else move(task, to);
-                    }}
-                  >
-                    <option value="">Перевести…</option>
-                    {allowed_transitions.map((t: string) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-      {reasonFor && (
-        <Modal title={`${reasonFor.task.key} → ${reasonFor.to}`} onClose={() => setReasonFor(null)}>
-          <Field label="Причина (обязательно)">
-            <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <button
-            disabled={!reason.trim()}
-            onClick={async () => {
-              await move(reasonFor.task, reasonFor.to, reason);
-              setReasonFor(null);
-              setReason("");
-            }}
-          >
-            Подтвердить
-          </button>
-        </Modal>
-      )}
+    <Page title={`Доска: ${project.data?.name ?? ""}`} actions={<L to={`/tasks?project_id=${id}`}>Все задачи</L>}>
+      <ErrorBox error={tasks.error} />
+      <Board tasks={tasks.data?.items ?? []} onChange={tasks.reload} />
     </Page>
   );
 }

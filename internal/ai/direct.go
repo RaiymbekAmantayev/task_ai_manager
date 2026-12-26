@@ -17,6 +17,7 @@ type DirectInput struct {
 	IdempotencyKey string
 	System         string // stable part (rules + knowledge): cached by the provider
 	Prompt         string // variable part (question, history)
+	Images         []Image
 	UserID         *uuid.UUID
 	SubjectType    string
 	SubjectID      *uuid.UUID
@@ -30,6 +31,9 @@ type DirectResult struct {
 	IsTest    bool           `json:"is_test"`
 	Truncated bool           `json:"truncated"`
 }
+
+// imageTokens is the budget estimate for one picture of up to 1280 px; the real usage is settled.
+const imageTokens = 1600
 
 // Direct performs one synchronous AI call. It fails with an apperr when AI is unavailable or the
 // budget refuses the request; callers must then fall back to a human.
@@ -51,14 +55,19 @@ func (s *Service) Direct(ctx context.Context, in DirectInput) (*DirectResult, er
 	if key == "" {
 		key = in.Operation + ":" + uuid.NewString()
 	}
+	estInput, hashed := EstimateTokens(in.System+in.Prompt), in.Operation+"\x00"+in.System+"\x00"+in.Prompt
+	for _, img := range in.Images {
+		estInput += imageTokens
+		hashed += "\x00" + string(crypto.SHA256(img.Data))
+	}
 	runID, err := s.reserve(ctx, reserveInput{IdempotencyKey: key, Operation: in.Operation, Priority: route.DefaultPriority,
 		Model: pl.Model, Pricing: pl.Pricing, UserID: in.UserID, SubjectType: in.SubjectType, SubjectID: in.SubjectID,
-		EstInputTokens: EstimateTokens(in.System + in.Prompt), MaxOutputTokens: maxOut,
-		InputHash: crypto.SHA256([]byte(in.Operation + "\x00" + in.System + "\x00" + in.Prompt))})
+		EstInputTokens: estInput, MaxOutputTokens: maxOut,
+		InputHash: crypto.SHA256([]byte(hashed))})
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.callProvider(ctx, runID, Request{Operation: in.Operation, Model: pl.Model.ID, System: in.System, Prompt: in.Prompt,
+	resp, err := s.callProvider(ctx, runID, Request{Operation: in.Operation, Model: pl.Model.ID, System: in.System, Prompt: in.Prompt, Images: in.Images,
 		MaxTokens: maxOut, Thinking: pl.Model.Tier == TierComplex && pl.Model.ProviderCode == "ANTHROPIC"})
 	if err != nil {
 		return nil, err

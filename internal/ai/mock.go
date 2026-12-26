@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 )
@@ -57,6 +58,37 @@ func (m *MockProvider) Complete(ctx context.Context, req Request) (*Response, er
 		human := strings.Contains(req.Prompt, "[[mock:human]]")
 		out = map[string]any{"answer": "MOCK: тестовый ответ поддержки, не является реальным ответом AI", "needs_human": human,
 			"services": []string{}, "confidence": 0.5}
+	case "MESSAGE_INTAKE":
+		intent, key := "TASK", ""
+		if strings.Contains(req.Prompt, "[[mock:investigate]]") {
+			intent = "INVESTIGATE"
+		}
+		if strings.Contains(req.Prompt, "[[mock:question]]") {
+			intent = "QUESTION"
+		}
+		if _, rest, ok := strings.Cut(req.Prompt, "key="); ok {
+			key, _, _ = strings.Cut(rest, " ")
+		}
+		out = map[string]any{"intent": intent, "project_key": key, "type": "FEATURE", "priority": "P2", "title": "MOCK: задача из сообщения",
+			"system": "MOCK: система", "person": "", "knowledge": []string{"несуществующая запись"}, "files": []string{}, "questions": []string{}}
+		if strings.Contains(req.Prompt, "[[mock:unclear]]") && !strings.Contains(req.Prompt, "Ответ: ") {
+			out.(map[string]any)["questions"] = []string{"MOCK: в какой воронке?"}
+		}
+	case "MESSAGE_INVESTIGATION":
+		answer := "MOCK: причина найдена в истории сделки"
+		if strings.Contains(req.Prompt, "учеников HolliHop: 0") {
+			answer = "MOCK: в HolliHop не найден"
+		}
+		out = map[string]any{"answer": answer, "cause_found": true}
+	case "MESSAGE_IMAGE":
+		out = map[string]any{"description": fmt.Sprintf("MOCK: на снимках (%d) ошибка сохранения отметки", len(req.Images))}
+	case "MESSAGE_PLAN":
+		questions := []string{}
+		if strings.Contains(req.Prompt, "[[mock:unclear]]") && !strings.Contains(req.Prompt, "Ответ: ") {
+			questions = []string{"MOCK: в какой воронке?"}
+		}
+		out = map[string]any{"questions": questions, "warnings": []string{"MOCK: поле обязательно только по этапу"},
+			"do": []string{"MOCK: сделать"}, "dont": []string{"MOCK: не трогать"}, "cases": []string{}, "acceptance": []string{}}
 	case "SERVICE_STUDY":
 		out = map[string]any{"overview": "MOCK: тестовый обзор сервиса", "faq": []map[string]any{{"q": "MOCK: вопрос", "a": "MOCK: ответ"}},
 			"gaps": []string{"MOCK: не указаны цены"}}

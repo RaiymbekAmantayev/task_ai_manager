@@ -37,7 +37,11 @@ type Service struct {
 	cookieSecure bool
 	baseURL      string
 	codeLimiter  *httpx.RateLimiter
+	// OwnerOnly closes the dashboard to everyone but the OWNER; others work through Telegram.
+	OwnerOnly bool
 }
+
+var errOwnerOnly = apperr.Forbidden("панель доступна только владельцу системы")
 
 func New(db *database.DB, u *users.Service, a *audit.Service, m Messenger, ttl time.Duration, cookieSecure bool, baseURL string) *Service {
 	s := &Service{db: db, users: u, audit: a, messenger: m, sessionTTL: ttl, cookieSecure: cookieSecure, baseURL: baseURL,
@@ -72,7 +76,7 @@ func (s *Service) RequestCode(ctx context.Context, telegram, ip string) error {
 	} else {
 		u, err = s.users.ByTelegramUsername(ctx, telegram)
 	}
-	if err != nil || u.Status != "ACTIVE" || u.TelegramID == nil {
+	if err != nil || u.Status != "ACTIVE" || u.TelegramID == nil || (s.OwnerOnly && u.Role != actor.RoleOwner) {
 		s.audit.DeniedTelegram(ctx, 0, "login.request_code:unknown")
 		return nil
 	}
@@ -138,6 +142,11 @@ var errAttempt = fmt.Errorf("wrong code")
 
 // CreateLoginLink returns a one-time login URL (CLI fallback and Telegram /login command).
 func (s *Service) CreateLoginLink(ctx context.Context, userID uuid.UUID, ttl time.Duration) (string, error) {
+	if s.OwnerOnly {
+		if u, err := s.users.ByID(actor.System(ctx), userID); err != nil || u.Role != actor.RoleOwner {
+			return "", errOwnerOnly
+		}
+	}
 	token := crypto.RandomToken(24)
 	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO login_codes (user_id, kind, code_hash, expires_at) VALUES ($1,'LINK',$2, now() + make_interval(secs => $3))`,
 		userID, crypto.HashToken(token), ttl.Seconds()); err != nil {
@@ -169,6 +178,9 @@ func (s *Service) ConsumeLoginLink(ctx context.Context, token, ip, ua string) (*
 }
 
 func (s *Service) createSession(ctx context.Context, u *users.User, ip, ua string) (*Session, string, error) {
+	if s.OwnerOnly && u.Role != actor.RoleOwner {
+		return nil, "", errOwnerOnly
+	}
 	token := crypto.RandomToken(32)
 	csrf := crypto.RandomToken(24)
 	sess := &Session{UserID: u.ID, CSRFToken: csrf, ExpiresAt: time.Now().Add(s.sessionTTL)}
