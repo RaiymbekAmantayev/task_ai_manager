@@ -1,0 +1,39 @@
+# Production override for a small shared server (2 CPU, ~2 GB RAM).
+# The server's own nginx terminates TLS (deploy/server/nginx-host.conf), so the nginx container is not started.
+# On the server .env contains: COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  postgres:
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+    mem_limit: 256m
+    memswap_limit: 512m
+    logging: *logging
+
+  app:
+    environment:
+      GOMEMLIMIT: 250MiB
+    ports:
+      - "127.0.0.1:8080:8080"
+    # git runs inside this container during repository scans, hence the headroom.
+    mem_limit: 384m
+    memswap_limit: 768m
+    logging: *logging
+
+  nginx:
+    profiles: ["local-proxy"]
+
+  docker-proxy:
+    mem_limit: 64m
+    memswap_limit: 128m
+    logging: *logging
+
+  backup:
+    mem_limit: 128m
+    memswap_limit: 256m
+    logging: *logging

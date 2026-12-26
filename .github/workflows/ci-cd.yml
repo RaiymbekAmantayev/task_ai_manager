@@ -1,0 +1,78 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: pam
+          POSTGRES_PASSWORD: pam_ci_password
+          POSTGRES_DB: pam
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pam -d pam" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/dashboard/package-lock.json
+      - run: go vet ./...
+      - run: go test -timeout 300s ./...
+        env:
+          TEST_DATABASE_URL: postgres://pam:pam_ci_password@localhost:5432/pam?sslmode=disable
+      - run: npm ci --no-audit --no-fund && npm run build
+        working-directory: web/dashboard
+
+  deploy:
+    needs: test
+    # Never for pull requests: they must not see the deploy key.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deploy secrets
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$HOST" ] || [ -z "$KNOWN" ]; then
+            echo "::error::Set the DEPLOY_SSH_KEY, DEPLOY_HOST and DEPLOY_KNOWN_HOSTS repository secrets"
+            exit 1
+          fi
+      - name: Build image
+        run: docker build --build-arg VERSION="${GITHUB_SHA::12}" -t pam-app:latest .
+      - name: Send to server
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$KEY" | tr -d '\r' > ~/.ssh/deploy_key)
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          mkdir bundle
+          docker save pam-app:latest -o bundle/image.tar
+          cp docker-compose.yml docker-compose.prod.yml deploy/backup.sh bundle/
+          tar -C bundle -czf - image.tar docker-compose.yml docker-compose.prod.yml backup.sh |
+            ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ServerAliveInterval=30 "pam-deploy@$HOST"

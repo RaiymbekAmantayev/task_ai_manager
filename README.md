@@ -79,6 +79,22 @@ ANTHROPIC_API_KEY=<ключ из console.anthropic.com>
 
 Для работы на домене раскомментируйте TLS-блок в [deploy/nginx.conf](deploy/nginx.conf) и порт 443 в [docker-compose.yml](docker-compose.yml). Положите сертификаты в `deploy/certs/` и укажите `APP_BASE_URL=https://...`. Cookie сессии станут `Secure` автоматически.
 
+### Продакшен и CI/CD
+
+Каждый push в `master` запускает [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml): тесты и сборка дашборда, затем сборка образа и передача его на сервер по SSH. Pull request проходит только тесты. На самом сервере ничего не компилируется.
+
+На сервере проект лежит в `/opt/pam`. Используется [docker-compose.prod.yml](docker-compose.prod.yml): лимиты памяти, без контейнера nginx, приложение слушает `127.0.0.1:8080`. TLS и проксирование делает nginx сервера по [deploy/server/nginx-host.conf](deploy/server/nginx-host.conf).
+
+Первичная подготовка сервера (AlmaLinux/RHEL 8+):
+
+1. `sudo bash deploy/server/setup.sh "<публичный ключ деплоя>"` ставит Docker, пользователя `pam-deploy` и `/opt/pam/bin/deploy.sh`.
+2. Положить `/opt/pam/.env` (права 600) с `COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml` и `APP_BASE_URL=https://<домен>`.
+3. Получить сертификат certbot и установить виртуальный хост, заменив `__DOMAIN__`.
+
+Секреты репозитория: `DEPLOY_SSH_KEY` (приватный ключ деплоя), `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS` (вывод `ssh-keyscan -t ed25519 <адрес>`). Ключ может запустить на сервере только `deploy.sh`, но тот принимает compose-файлы, поэтому право на push в `master` равно правам root на сервере.
+
+Если новая версия не стала готова за 2 минуты, `deploy.sh` возвращает предыдущую. Миграции базы назад не откатываются. Изменения `deploy.sh` и конфига nginx CI не применяет: их нужно ставить вручную.
+
 ### Бэкапы
 
 Контейнер `backup` раз в сутки делает `pg_dump` в `./backups/` и хранит копии 14 дней. Время последнего успешного бэкапа видно на странице «Система».
