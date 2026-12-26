@@ -31,7 +31,7 @@ const L: Record<string, string> = {
   OWNER: "Владелец", ADMIN: "Администратор", DEVELOPER: "Разработчик", REPORTER: "Автор обращений", VIEWER: "Наблюдатель",
   ACTIVE: "Активен", DEACTIVATED: "Отключён", ARCHIVED: "В архиве", INVITED: "Приглашён", INACTIVE: "Неактивен",
   // AI
-  AI_AVAILABLE: "AI работает", AI_DISABLED: "AI выключен", AI_UNAVAILABLE: "AI недоступен", AI_BUDGET_EXCEEDED: "Бюджет исчерпан",
+  CONNECTED: "Подключён", AI_AVAILABLE: "AI работает", AI_DISABLED: "AI выключен", AI_UNAVAILABLE: "AI недоступен", AI_BUDGET_EXCEEDED: "Бюджет исчерпан",
   FALLBACK_MODE: "Без AI", RESERVED: "Зарезервировано", RUNNING: "Выполняется", SUCCEEDED: "Успешно", REJECTED_BUDGET: "Отказ: бюджет",
   STALE_RESERVATION: "Зависший резерв", WAITING_FALLBACK: "Ждёт AI", HEALTHY: "Работает", DEGRADED: "С перебоями", DOWN: "Не работает",
   UNKNOWN: "Неизвестно", OPEN: "Отключён (сбои)", HALF_OPEN: "Проверка связи", STANDARD: "Стандартная", COMPLEX: "Сложная", RESERVE: "Резерв",

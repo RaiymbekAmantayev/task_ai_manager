@@ -542,15 +542,21 @@ export function RepositoriesPage() {
               key: "a",
               title: "",
               render: (r: any) => (
-                <button
-                  className="ghost small"
-                  onClick={async () => {
-                    await act.run(() => api.post(`/repositories/${r.id}/scans`, { full: false }), "Сканирование запущено (read-only)");
-                    repos.reload();
-                  }}
-                >
-                  Сканировать
-                </button>
+                <span style={{ whiteSpace: "nowrap" }}>
+                  <button
+                    className="ghost small"
+                    onClick={async () => {
+                      await act.run(() => api.post(`/repositories/${r.id}/scans`, { full: false }), "Сканирование запущено (read-only)");
+                      repos.reload();
+                      setSel(r);
+                    }}
+                  >
+                    Сканировать
+                  </button>
+                  <button className="ghost small" onClick={() => setSel({ ...r, _edit: Date.now() })}>
+                    Изменить
+                  </button>
+                </span>
               ),
             },
           ]}
@@ -559,7 +565,7 @@ export function RepositoriesPage() {
       </Card>
       {sel && (
         <RepoDetail
-          key={sel.id}
+          key={sel.id + ":" + (sel._edit ?? "")}
           repo={sel}
           onChanged={(r) => {
             setSel(r);
@@ -604,7 +610,7 @@ export function RepositoriesPage() {
 function RepoDetail({ repo, onChanged }: { repo: any; onChanged: (r: any | null) => void }) {
   const [tab, setTab] = useState("scans");
   const act = useAction();
-  const [edit, setEdit] = useState<any>(null);
+  const [edit, setEdit] = useState<any>(repo._edit ? { url: repo.url, default_branch: repo.default_branch, credential: "", change_token: false } : null);
   const [confirmDel, setConfirmDel] = useState(false);
   const [q, setQ] = useState("");
   const scans = useLoad(() => api.get(`/repositories/${repo.id}/scans`), [repo.id]);

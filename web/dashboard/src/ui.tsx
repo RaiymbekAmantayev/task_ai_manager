@@ -117,7 +117,7 @@ const tone: Record<string, string> = {
   WAITING_FALLBACK: "amber", HALF_OPEN: "amber", WAITING_FOR_ACCESS: "amber", P2: "amber", MEDIUM: "amber",
   FAILED: "red", REJECTED: "red", BLOCKED: "red", CANCELLED: "gray", DOWN: "red", OPEN: "red", AI_UNAVAILABLE: "red", AI_BUDGET_EXCEEDED: "red",
   CHANGES_REQUESTED: "red", CRITICAL: "red", HIGH: "red", P1: "red", ERROR: "red", REJECTED_BUDGET: "red", EXPIRED: "gray", SUPERSEDED: "gray",
-  ROOT_CAUSE_NOT_CONFIRMED: "red", UNKNOWN: "gray", STAFF: "blue", CUSTOMER: "green", SENT: "green", DISCARDED: "gray", DRAFT: "amber", AI_DISABLED: "gray", DEACTIVATED: "gray", ARCHIVED: "gray",
+  ROOT_CAUSE_NOT_CONFIRMED: "red", UNKNOWN: "gray", STAFF: "blue", CUSTOMER: "green", CONNECTED: "green", SENT: "green", DISCARDED: "gray", DRAFT: "amber", AI_DISABLED: "gray", DEACTIVATED: "gray", ARCHIVED: "gray",
 };
 
 export function Badge({ value, title }: { value?: string | null; title?: string }) {
