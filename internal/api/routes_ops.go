@@ -618,6 +618,7 @@ func (a *API) investigationRoutes(r chi.Router) {
 	r.Get("/connectors/systems", a.ok(func(r *http.Request) (any, error) {
 		return map[string]any{"items": []map[string]any{
 			{"code": "AMOCRM", "name": "amoCRM", "auth_kinds": []string{"API_TOKEN", "OAUTH2"}, "object_types": []string{"lead", "contact", "company"}},
+			{"code": "HOLLIHOP", "name": "Hollyhop (CRM учебного центра)", "auth_kinds": []string{"API_TOKEN"}, "object_types": []string{"student", "lead", "payment", "edunit", "study_request", "company"}},
 			{"code": "HH", "name": "HeadHunter (hh.ru)", "auth_kinds": []string{"OAUTH2"}, "object_types": []string{"vacancy", "resume", "negotiation", "employer"}},
 			{"code": "MOCK", "name": "Mock (тестовые данные)", "auth_kinds": []string{"NONE"}, "object_types": []string{"deal", "contact"}},
 		}}, nil

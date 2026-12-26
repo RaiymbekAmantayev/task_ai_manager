@@ -23,6 +23,10 @@ type readOnlyClient struct {
 	extra     map[string]string
 	http      *http.Client
 	quota     func(ctx context.Context)
+	// authParam, when set, sends the token as this query parameter instead of a Bearer header.
+	authParam string
+	// classify, when set, inspects every response and may turn it into an error (retry=true retries it).
+	classify func(status int, body []byte) (err error, retry bool)
 
 	mu       sync.Mutex
 	interval time.Duration
@@ -68,7 +72,7 @@ func SanitizeURL(raw string) string {
 	q := u.Query()
 	for k := range q {
 		switch k {
-		case "access_token", "token", "api_key", "apikey", "key", "secret", "client_secret", "code", "refresh_token":
+		case "access_token", "token", "api_key", "apikey", "key", "secret", "client_secret", "code", "refresh_token", "authkey":
 			q.Set(k, "[REDACTED]")
 		}
 	}
@@ -80,6 +84,14 @@ func SanitizeURL(raw string) string {
 // The raw response is returned even on error status so it can be kept as evidence.
 func (c *readOnlyClient) get(ctx context.Context, path string, query url.Values) (RawResponse, error) {
 	full := c.base + path
+	if c.authParam != "" && c.token != "" {
+		q := url.Values{}
+		for k, v := range query {
+			q[k] = v
+		}
+		q.Set(c.authParam, c.token)
+		query = q
+	}
 	if len(query) > 0 {
 		full += "?" + query.Encode()
 	}
@@ -95,7 +107,7 @@ func (c *readOnlyClient) get(ctx context.Context, path string, query url.Values)
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", c.userAgent)
-		if c.token != "" {
+		if c.token != "" && c.authParam == "" {
 			req.Header.Set("Authorization", "Bearer "+c.token)
 		}
 		for k, v := range c.extra {
@@ -115,6 +127,18 @@ func (c *readOnlyClient) get(ctx context.Context, path string, query url.Values)
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 		resp.Body.Close()
 		last = RawResponse{Method: http.MethodGet, URL: SanitizeURL(full), Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: body, FetchedAt: time.Now().UTC()}
+		if c.classify != nil {
+			if cerr, retry := c.classify(resp.StatusCode, body); cerr != nil {
+				if !retry {
+					return last, cerr
+				}
+				lastErr = cerr
+				if !sleepBackoff(ctx, attempt, resp.Header.Get("Retry-After")) {
+					return last, ctx.Err()
+				}
+				continue
+			}
+		}
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			lastErr = fmt.Errorf("provider returned HTTP %d", resp.StatusCode)

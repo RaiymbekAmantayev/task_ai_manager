@@ -130,6 +130,11 @@ func New(cfg Config) (ExternalSystemConnector, error) {
 			return nil, ErrNotConfigured
 		}
 		return newAmo(cfg), nil
+	case "HOLLIHOP":
+		if cfg.BaseURL == "" || cfg.Token == "" {
+			return nil, ErrNotConfigured
+		}
+		return newHollihop(cfg), nil
 	case "HH":
 		if cfg.Token == "" {
 			return nil, ErrNotConfigured
@@ -164,7 +169,7 @@ func ParseTime(s string) *time.Time {
 	if s == "" {
 		return nil
 	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05-0700", "2006-01-02T15:04:05.000-0700", "2006-01-02 15:04:05.000", "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05-0700", "2006-01-02T15:04:05.000-0700", "2006-01-02 15:04:05.000", "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02"} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return tptr(t.UTC())
 		}

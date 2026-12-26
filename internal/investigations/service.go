@@ -453,8 +453,8 @@ func (s *Service) CreateConnection(ctx context.Context, in ConnectionInput) (*Co
 		return nil, err
 	}
 	in.System = strings.ToUpper(in.System)
-	if !slices.Contains([]string{"AMOCRM", "HH", "MOCK"}, in.System) {
-		return nil, apperr.Validation("system must be AMOCRM, HH or MOCK")
+	if !slices.Contains([]string{"AMOCRM", "HOLLIHOP", "HH", "MOCK"}, in.System) {
+		return nil, apperr.Validation("system must be AMOCRM, HOLLIHOP, HH or MOCK")
 	}
 	if strings.TrimSpace(in.Name) == "" {
 		in.Name = in.System
@@ -666,6 +666,10 @@ func normalizeBaseURL(system, raw string) (string, error) {
 		if !strings.HasSuffix(host, ".amocrm.ru") && !strings.HasSuffix(host, ".amocrm.com") && !strings.HasSuffix(host, ".kommo.com") {
 			return "", apperr.Validation("для amoCRM укажите адрес аккаунта вида https://<поддомен>.amocrm.ru")
 		}
+		return "https://" + u.Host, nil
+	}
+	if strings.EqualFold(system, "HOLLIHOP") {
+		// API calls are built as <base>/Api/V2/<Method>: keep only the school address.
 		return "https://" + u.Host, nil
 	}
 	return strings.TrimRight(raw, "/"), nil

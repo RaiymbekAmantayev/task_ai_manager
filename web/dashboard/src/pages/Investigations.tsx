@@ -57,7 +57,7 @@ function NewInvestigation({ onClose, defaultProject }: { onClose: () => void; de
           <Select value={form.type} onChange={(v) => setForm({ ...form, type: v })} options={INVESTIGATION_TYPES} />
         </Field>
         <Field label="Внешняя система">
-          <Select value={form.external_system} onChange={(v) => setForm({ ...form, external_system: v })} placeholder="—" options={["AMOCRM", "HH", "MOCK", "INTERNAL"]} />
+          <Select value={form.external_system} onChange={(v) => setForm({ ...form, external_system: v })} placeholder="—" options={["AMOCRM", "HOLLIHOP", "HH", "MOCK", "INTERNAL"]} />
         </Field>
       </div>
       <Field label="Название">
@@ -230,7 +230,7 @@ function Objects({ invId, objects, onDone }: { invId: string; objects: any[]; on
         ]}
       />
       <div className="row">
-        <Select value={o.system} onChange={(v) => setO({ ...o, system: v })} options={["AMOCRM", "HH", "MOCK", "INTERNAL"]} />
+        <Select value={o.system} onChange={(v) => setO({ ...o, system: v })} options={["AMOCRM", "HOLLIHOP", "HH", "MOCK", "INTERNAL"]} />
         <input placeholder="тип" value={o.object_type} onChange={(e) => setO({ ...o, object_type: e.target.value })} />
         <input placeholder="id" value={o.object_id} onChange={(e) => setO({ ...o, object_id: e.target.value })} />
         <button
@@ -653,7 +653,7 @@ export function ConnectionsPage() {
           <Field label="Название">
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
-          <Field label="Base URL (https)" hint="amoCRM: только адрес аккаунта, например https://ltckz.amocrm.ru (ссылка на страницу внутри amoCRM будет обрезана автоматически) · HH: https://api.hh.ru">
+          <Field label="Base URL (https)" hint="amoCRM: только адрес аккаунта, например https://ltckz.amocrm.ru (ссылка на страницу внутри amoCRM будет обрезана автоматически) · Hollyhop: адрес школы, например https://ваша-школа.t8s.ru · HeadHunter: https://api.hh.ru">
             <input value={form.base_url ?? ""} onChange={(e) => setForm({ ...form, base_url: e.target.value })} />
           </Field>
           <Field label="Авторизация">
@@ -661,7 +661,7 @@ export function ConnectionsPage() {
           </Field>
           <Field
             label={form.id ? "Новый токен (оставьте пустым, чтобы не менять)" : "Токен"}
-            hint={form.system === "AMOCRM" ? "amoCRM: вставьте долгосрочный токен интеграции. ID интеграции (client_id) и секретный ключ не нужны." : undefined}
+            hint={form.system === "AMOCRM" ? "amoCRM: вставьте долгосрочный токен интеграции. ID интеграции (client_id) и секретный ключ не нужны." : form.system === "HOLLIHOP" ? "Hollyhop: ключ API (authkey) из Настройки → Интеграция → API." : undefined}
           >
             <input type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
           </Field>

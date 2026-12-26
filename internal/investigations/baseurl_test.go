@@ -22,3 +22,10 @@ func TestNormalizeBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeBaseURLHollihop(t *testing.T) {
+	got, err := normalizeBaseURL("HOLLIHOP", "https://myschool.t8s.ru/Api/V2/GetStudents?x=1")
+	if err != nil || got != "https://myschool.t8s.ru" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
