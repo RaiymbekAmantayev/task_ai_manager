@@ -358,6 +358,28 @@ func (a *API) coreRoutes(r chi.Router) {
 		}
 		return one(a.app.Projects.Repository(r.Context(), rid, "can_view_repository"))
 	}))
+	r.Patch("/repositories/{id}", a.ok(func(r *http.Request) (any, error) {
+		rid, err := id(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		in, err := decode[projects.RepositoryUpdate](r)
+		if err != nil {
+			return nil, err
+		}
+		return one(a.app.Projects.UpdateRepository(r.Context(), rid, in))
+	}))
+	r.Delete("/repositories/{id}", a.ok(func(r *http.Request) (any, error) {
+		rid, err := id(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		if err := a.app.Projects.DeleteRepository(r.Context(), rid); err != nil {
+			return nil, err
+		}
+		a.app.Intelligence.RemoveClone(rid)
+		return map[string]bool{"deleted": true}, nil
+	}))
 	r.Post("/repositories/{id}/scans", a.made(func(r *http.Request) (any, error) {
 		rid, err := id(r, "id")
 		if err != nil {

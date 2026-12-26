@@ -12,6 +12,7 @@ func TestStringMasksKnownSecrets(t *testing.T) {
 		{"anthropic", "key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnop"},
 		{"telegram", "bot 1234567890:AAFakeTokenForRedactionTest01234567 here", "AAFakeTokenFor"},
 		{"github", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "ghp_abcdefghij"},
+		{"github_pat", "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ", "github_pat_11ABCDEFG"},
 		{"url creds", "postgres://pam:supersecret@db:5432/pam", "supersecret"},
 		{"kv password", `password="hunter2hunter2"`, "hunter2"},
 		{"bearer", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz123", "abcdefghijklmnopqrstu"},

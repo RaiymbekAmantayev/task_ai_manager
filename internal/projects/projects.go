@@ -5,6 +5,7 @@ package projects
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/actor"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/apperr"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/database"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/redact"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/secrets"
 )
 
@@ -541,8 +543,8 @@ func (s *Service) AddRepository(ctx context.Context, in RepositoryInput) (*Repos
 	if in.DefaultBranch == "" {
 		in.DefaultBranch = "main"
 	}
-	if strings.Contains(in.URL, "@") && strings.Contains(in.URL, "://") && strings.Contains(strings.SplitN(in.URL, "@", 2)[0], ":") {
-		return nil, apperr.Validation("do not embed credentials in the URL; use the credential field")
+	if err := validateRepoURL(in.URL); err != nil {
+		return nil, err
 	}
 	if d, err := s.denylisted(ctx, in.URL); err != nil {
 		return nil, err
@@ -611,4 +613,147 @@ func nullIDs(ids []uuid.UUID) any {
 		return nil
 	}
 	return ids
+}
+
+// validateRepoURL accepts only https://host/path repository URLs without credentials or tokens.
+func validateRepoURL(raw string) error {
+	if redact.Text(raw) != raw {
+		return apperr.Validation("похоже, в поле URL вставлен токен или пароль. Вставьте адрес репозитория (https://github.com/user/repo), а токен — в поле «Токен»")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || strings.Trim(u.Path, "/") == "" {
+		return apperr.Validation("URL должен быть адресом репозитория вида https://github.com/user/repo")
+	}
+	if u.User != nil {
+		return apperr.Validation("do not embed credentials in the URL; use the credential field")
+	}
+	return nil
+}
+
+type RepositoryUpdate struct {
+	URL           *string `json:"url"`
+	DefaultBranch *string `json:"default_branch"`
+	Credential    *string `json:"credential"` // new token; "" removes the stored token
+}
+
+// UpdateRepository changes the URL, branch or token of a connected repository.
+func (s *Service) UpdateRepository(ctx context.Context, id uuid.UUID, in RepositoryUpdate) (*Repository, error) {
+	cur, err := s.Repository(ctx, id, permissions.ManageProjects)
+	if err != nil {
+		return nil, err
+	}
+	var r Repository
+	err = s.db.WithTx(ctx, func(ctx context.Context) error {
+		details := map[string]any{}
+		newURL := cur.URL
+		if in.URL != nil && strings.TrimSpace(*in.URL) != cur.URL {
+			newURL = strings.TrimSpace(*in.URL)
+			if err := validateRepoURL(newURL); err != nil {
+				return err
+			}
+			if d, err := s.denylisted(ctx, newURL); err != nil {
+				return err
+			} else if d != "" {
+				return apperr.Rule("repository_denylisted", "repository matches the excluded list ("+d+")")
+			}
+			details["url_from"], details["url_to"] = redact.Text(cur.URL), newURL
+		}
+		branch := cur.DefaultBranch
+		if in.DefaultBranch != nil && strings.TrimSpace(*in.DefaultBranch) != "" && strings.TrimSpace(*in.DefaultBranch) != cur.DefaultBranch {
+			branch = strings.TrimSpace(*in.DefaultBranch)
+			details["branch_from"], details["branch_to"] = cur.DefaultBranch, branch
+		}
+		var credID *uuid.UUID
+		if err := s.db.Q(ctx).QueryRow(ctx, `SELECT credential_id FROM repositories WHERE id=$1 FOR UPDATE`, id).Scan(&credID); err != nil {
+			return database.MapError(err)
+		}
+		var dropCred *uuid.UUID
+		if in.Credential != nil {
+			switch {
+			case *in.Credential == "" && credID != nil:
+				dropCred, credID = credID, nil
+				details["credential"] = "removed"
+			case *in.Credential != "" && credID != nil:
+				if err := s.secrets.Replace(ctx, *credID, []byte(*in.Credential)); err != nil {
+					return err
+				}
+				details["credential"] = "replaced"
+			case *in.Credential != "":
+				nid, err := s.secrets.Put(ctx, "REPOSITORY", "repository credential", []byte(*in.Credential))
+				if err != nil {
+					return err
+				}
+				credID = &nid
+				details["credential"] = "set"
+			}
+		}
+		if len(details) == 0 {
+			r = *cur
+			return nil
+		}
+		var err error
+		// A new URL means a different repository: forget the previous scan state.
+		r, err = database.CollectOne[Repository](s.db.Q(ctx).Query(ctx, `UPDATE repositories SET url=$2, default_branch=$3, credential_id=$4,
+			status='CONNECTED', last_error=NULL,
+			last_scanned_sha = CASE WHEN url=$2 THEN last_scanned_sha ELSE NULL END,
+			last_fetched_at = CASE WHEN url=$2 THEN last_fetched_at ELSE NULL END
+			WHERE id=$1 RETURNING `+repoCols, id, newURL, branch, credID))
+		if err != nil {
+			return database.MapError(err)
+		}
+		if dropCred != nil {
+			if err := s.secrets.Delete(ctx, *dropCred); err != nil {
+				return err
+			}
+		}
+		_, err = s.audit.Log(ctx, "repository.updated", &cur.ProjectID, "repository", id, details)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// DeleteRepository disconnects a repository and removes its scan index and stored token.
+// Knowledge entries produced by its scans are kept but marked OUTDATED.
+func (s *Service) DeleteRepository(ctx context.Context, id uuid.UUID) error {
+	cur, err := s.Repository(ctx, id, permissions.ManageProjects)
+	if err != nil {
+		return err
+	}
+	return s.db.WithTx(ctx, func(ctx context.Context) error {
+		q := s.db.Q(ctx)
+		var running int
+		if err := q.QueryRow(ctx, `SELECT count(*) FROM repository_scans WHERE repository_id=$1 AND status IN ('QUEUED','RUNNING')`, id).Scan(&running); err != nil {
+			return err
+		}
+		if running > 0 {
+			return apperr.Conflict("scan_running", "дождитесь окончания сканирования и повторите")
+		}
+		var credID *uuid.UUID
+		if err := q.QueryRow(ctx, `SELECT credential_id FROM repositories WHERE id=$1`, id).Scan(&credID); err != nil {
+			return database.MapError(err)
+		}
+		for _, stmt := range []string{
+			`DELETE FROM code_symbols WHERE repository_id=$1`,
+			`DELETE FROM scanned_files WHERE repository_id=$1`,
+			`DELETE FROM repository_scans WHERE repository_id=$1`,
+			`DELETE FROM repositories WHERE id=$1`,
+		} {
+			if _, err := q.Exec(ctx, stmt, id); err != nil {
+				return database.MapError(err)
+			}
+		}
+		if _, err := q.Exec(ctx, `UPDATE project_knowledge SET verification_status='OUTDATED' WHERE source_type='REPO_SCAN' AND source_ref=$1`, id.String()); err != nil {
+			return err
+		}
+		if credID != nil {
+			if err := s.secrets.Delete(ctx, *credID); err != nil {
+				return err
+			}
+		}
+		_, err := s.audit.Log(ctx, "repository.deleted", &cur.ProjectID, "repository", id, map[string]any{"url": redact.Text(cur.URL)})
+		return err
+	})
 }

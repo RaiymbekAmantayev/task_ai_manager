@@ -21,6 +21,7 @@ var patterns = []pattern{
 	{"api_key", regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{20,}`), 0},
 	{"aws_key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), 0},
 	{"github_token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{30,}\b`), 0},
+	{"github_pat", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`), 0},
 	{"gitlab_token", regexp.MustCompile(`\bglpat-[A-Za-z0-9_\-]{20,}\b`), 0},
 	{"slack_token", regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9\-]{10,}\b`), 0},
 	{"telegram_bot_token", regexp.MustCompile(`\b\d{8,10}:[A-Za-z0-9_\-]{35}\b`), 0},

@@ -557,24 +557,34 @@ export function RepositoriesPage() {
         />
         <p className="muted small">Код читается только для анализа. Файлы с секретами (.env, ключи) исключаются из индекса автоматически.</p>
       </Card>
-      {sel && <RepoDetail repo={sel} />}
+      {sel && (
+        <RepoDetail
+          key={sel.id}
+          repo={sel}
+          onChanged={(r) => {
+            setSel(r);
+            repos.reload();
+          }}
+        />
+      )}
       {add && (
         <Modal title="Подключить репозиторий" onClose={() => setAdd(null)}>
           <ErrorBox error={act.error} />
           <Field label="Провайдер">
             <Select value={add.provider} onChange={(v) => setAdd({ ...add, provider: v })} options={["GITHUB", "GITLAB", "BITBUCKET", "GENERIC_GIT"]} />
           </Field>
-          <Field label="URL (https)">
-            <input value={add.url} onChange={(e) => setAdd({ ...add, url: e.target.value })} placeholder="https://github.com/user/repo.git" />
+          <Field label="URL репозитория (https)">
+            <input value={add.url} onChange={(e) => setAdd({ ...add, url: e.target.value })} placeholder="https://github.com/user/repo" />
           </Field>
           <Field label="Ветка по умолчанию">
             <input value={add.default_branch} onChange={(e) => setAdd({ ...add, default_branch: e.target.value })} />
           </Field>
+          <p className="muted small">Если такой ветки нет, при сканировании будет взята основная ветка репозитория.</p>
           <Field label="Токен (read-only, для приватных репозиториев)">
-            <input type="password" autoComplete="off" value={add.credential} onChange={(e) => setAdd({ ...add, credential: e.target.value })} />
+            <input type="password" autoComplete="off" value={add.credential} onChange={(e) => setAdd({ ...add, credential: e.target.value })} placeholder="github_pat_…" />
           </Field>
           <button
-            disabled={!add.url || act.busy}
+            disabled={!/^https:\/\//.test(add.url.trim()) || act.busy}
             onClick={async () => {
               const r = await act.run(() => api.post("/repositories", { ...add, project_id: pid }), "Репозиторий подключён");
               if (r) {
@@ -591,8 +601,11 @@ export function RepositoriesPage() {
   );
 }
 
-function RepoDetail({ repo }: { repo: any }) {
+function RepoDetail({ repo, onChanged }: { repo: any; onChanged: (r: any | null) => void }) {
   const [tab, setTab] = useState("scans");
+  const act = useAction();
+  const [edit, setEdit] = useState<any>(null);
+  const [confirmDel, setConfirmDel] = useState(false);
   const [q, setQ] = useState("");
   const scans = useLoad(() => api.get(`/repositories/${repo.id}/scans`), [repo.id]);
   const files = useLoad(() => (tab === "files" ? api.get(`/repositories/${repo.id}/files` + qs({ path: q, limit: 200 })) : Promise.resolve(null)), [repo.id, tab, q]);
@@ -607,7 +620,40 @@ function RepoDetail({ repo }: { repo: any }) {
     return () => clearInterval(t);
   }, [running]);
   return (
-    <Card title={repo.url} actions={<button className="ghost small" onClick={scans.reload}>Обновить</button>}>
+    <Card
+      title={repo.url}
+      actions={
+        <>
+          <button className="ghost small" onClick={scans.reload}>Обновить</button>
+          <button className="ghost small" onClick={() => setEdit({ url: repo.url, default_branch: repo.default_branch, credential: "", change_token: false })}>Изменить</button>
+          {confirmDel ? (
+            <>
+              <button
+                className="danger small"
+                disabled={act.busy}
+                onClick={async () => {
+                  const r = await act.run(() => api.del(`/repositories/${repo.id}`), "Репозиторий отключён");
+                  if (r) onChanged(null);
+                }}
+              >
+                Да, отключить
+              </button>
+              <button className="ghost small" onClick={() => setConfirmDel(false)}>Отмена</button>
+            </>
+          ) : (
+            <button className="ghost small" onClick={() => setConfirmDel(true)}>Удалить</button>
+          )}
+        </>
+      }
+    >
+      <ErrorBox error={act.error} />
+      <Notice text={act.notice} />
+      {confirmDel && (
+        <div className="alert warn">
+          Репозиторий будет отключён: удалятся результаты сканирований, индекс файлов и сохранённый токен. Сам репозиторий на GitHub не изменится.
+        </div>
+      )}
+      {repo.status === "ERROR" && repo.last_error && <div className="alert error">Последняя ошибка: {repo.last_error}</div>}
       <Tabs active={tab} onChange={setTab} tabs={[{ key: "scans", label: "Сканирования" }, { key: "files", label: "Файлы" }, { key: "symbols", label: "Символы" }]} />
       {tab !== "scans" && <input placeholder={tab === "files" ? "путь" : "имя"} value={q} onChange={(e) => setQ(e.target.value)} />}
       {tab === "scans" && running && <p className="muted">Сканирование идёт… страница обновится сама.</p>}
@@ -657,6 +703,39 @@ function RepoDetail({ repo }: { repo: any }) {
             { key: "signature", title: "Сигнатура", render: (s: any) => <span className="mono small">{s.signature ?? ""}</span> },
           ]}
         />
+      )}
+      {edit && (
+        <Modal title="Изменить репозиторий" onClose={() => setEdit(null)}>
+          <ErrorBox error={act.error} />
+          <Field label="URL репозитория (https)">
+            <input value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} placeholder="https://github.com/user/repo" />
+          </Field>
+          <Field label="Ветка">
+            <input value={edit.default_branch} onChange={(e) => setEdit({ ...edit, default_branch: e.target.value })} />
+          </Field>
+          <label className="small">
+            <input type="checkbox" checked={edit.change_token} onChange={(e) => setEdit({ ...edit, change_token: e.target.checked })} /> Заменить токен
+          </label>
+          {edit.change_token && (
+            <Field label="Новый токен (пусто — удалить токен, репозиторий станет публичным)">
+              <input type="password" autoComplete="off" value={edit.credential} onChange={(e) => setEdit({ ...edit, credential: e.target.value })} placeholder="github_pat_…" />
+            </Field>
+          )}
+          <button
+            disabled={!/^https:\/\//.test(edit.url.trim()) || act.busy}
+            onClick={async () => {
+              const body: any = { url: edit.url.trim(), default_branch: edit.default_branch.trim() };
+              if (edit.change_token) body.credential = edit.credential;
+              const r = await act.run(() => api.patch(`/repositories/${repo.id}`, body), "Сохранено. Запустите сканирование заново.");
+              if (r) {
+                setEdit(null);
+                onChanged(r);
+              }
+            }}
+          >
+            Сохранить
+          </button>
+        </Modal>
       )}
     </Card>
   );

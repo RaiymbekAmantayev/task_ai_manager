@@ -438,6 +438,12 @@ func (s *Service) syncRepo(ctx context.Context, dir, url, branch, provider, toke
 }
 
 func fetchBranch(ctx context.Context, dir, url, branch string, env []string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		// The repository URL was changed: the old clone belongs to another repository.
+		if origin, _ := git(ctx, dir, "", nil, "config", "--get", "remote.origin.url"); strings.TrimSpace(origin) != url {
+			_ = os.RemoveAll(dir)
+		}
+	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
 			return err
@@ -588,4 +594,12 @@ func nullStr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// RemoveClone deletes the local working copy of a disconnected repository.
+func (s *Service) RemoveClone(repoID uuid.UUID) {
+	if s.dataDir == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(s.dataDir, "repos", repoID.String()))
 }
