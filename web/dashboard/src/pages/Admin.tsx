@@ -534,8 +534,8 @@ export function RepositoriesPage() {
           columns={[
             { key: "url", title: "URL", render: (r: any) => <a href="#" onClick={(e) => { e.preventDefault(); setSel(r); }}>{r.url}</a> },
             { key: "provider", title: "Провайдер" },
-            { key: "default_branch", title: "Ветка" },
-            { key: "has_credential", title: "Доступ", render: (r: any) => (r.has_credential ? "токен сохранён" : "публичный") },
+            { key: "default_branch", title: "Ветка", render: (r: any) => (r.provider === "SSH" ? "—" : r.default_branch) },
+            { key: "has_credential", title: "Доступ", render: (r: any) => (r.provider === "SSH" ? "ключ SSH" : r.has_credential ? "токен сохранён" : "публичный") },
             { key: "status", title: "Статус", render: (r: any) => <Badge value={r.status} title={r.last_error ?? ""} /> },
             { key: "last_scanned_sha", title: "Последний скан", render: (r: any) => <span className="mono small">{r.last_scanned_sha?.slice(0, 10) ?? "—"}</span> },
             {
@@ -577,25 +577,51 @@ export function RepositoriesPage() {
         <Modal title="Подключить репозиторий" onClose={() => setAdd(null)}>
           <ErrorBox error={act.error} />
           <Field label="Провайдер">
-            <Select value={add.provider} onChange={(v) => setAdd({ ...add, provider: v })} options={["GITHUB", "GITLAB", "BITBUCKET", "GENERIC_GIT"]} />
+            <Select
+              value={add.provider}
+              onChange={(v) => setAdd({ ...add, provider: v })}
+              options={[
+                { value: "GITHUB", label: "GitHub" },
+                { value: "GITLAB", label: "GitLab" },
+                { value: "BITBUCKET", label: "Bitbucket" },
+                { value: "GENERIC_GIT", label: "Другой git (https)" },
+                { value: "SSH", label: "Папка на сервере (SSH, только чтение)" },
+              ]}
+            />
           </Field>
-          <Field label="URL репозитория (https)">
-            <input value={add.url} onChange={(e) => setAdd({ ...add, url: e.target.value })} placeholder="https://github.com/user/repo" />
-          </Field>
-          <Field label="Ветка по умолчанию">
-            <input value={add.default_branch} onChange={(e) => setAdd({ ...add, default_branch: e.target.value })} />
-          </Field>
-          <p className="muted small">Если такой ветки нет, при сканировании будет взята основная ветка репозитория.</p>
-          <Field label="Токен (read-only, для приватных репозиториев)">
-            <input type="password" autoComplete="off" value={add.credential} onChange={(e) => setAdd({ ...add, credential: e.target.value })} placeholder="github_pat_…" />
-          </Field>
+          {add.provider === "SSH" ? (
+            <>
+              <Field label="Адрес папки на сервере">
+                <input value={add.url} onChange={(e) => setAdd({ ...add, url: e.target.value })} placeholder="ssh://pam-reader@203.0.113.10:22/var/www/webhooks" />
+              </Field>
+              <p className="muted small">
+                Пароль не нужен. После подключения система покажет свой публичный ключ — его нужно добавить на сервер с ограничением «только чтение файлов».
+                Файлы .env, ключи и сертификаты не скачиваются.
+              </p>
+            </>
+          ) : (
+            <>
+              <Field label="URL репозитория (https)">
+                <input value={add.url} onChange={(e) => setAdd({ ...add, url: e.target.value })} placeholder="https://github.com/user/repo" />
+              </Field>
+              <Field label="Ветка по умолчанию">
+                <input value={add.default_branch} onChange={(e) => setAdd({ ...add, default_branch: e.target.value })} />
+              </Field>
+              <p className="muted small">Если такой ветки нет, при сканировании будет взята основная ветка репозитория.</p>
+              <Field label="Токен (read-only, для приватных репозиториев)">
+                <input type="password" autoComplete="off" value={add.credential} onChange={(e) => setAdd({ ...add, credential: e.target.value })} placeholder="github_pat_…" />
+              </Field>
+            </>
+          )}
           <button
-            disabled={!/^https:\/\//.test(add.url.trim()) || act.busy}
+            disabled={!(add.provider === "SSH" ? /^ssh:\/\//.test(add.url.trim()) : /^https:\/\//.test(add.url.trim())) || act.busy}
             onClick={async () => {
-              const r = await act.run(() => api.post("/repositories", { ...add, project_id: pid }), "Репозиторий подключён");
+              const body = add.provider === "SSH" ? { provider: "SSH", url: add.url.trim(), project_id: pid } : { ...add, project_id: pid };
+              const r: any = await act.run(() => api.post("/repositories", body), add.provider === "SSH" ? "Источник добавлен. Добавьте ключ на сервер по инструкции ниже." : "Репозиторий подключён");
               if (r) {
                 setAdd(null);
                 repos.reload();
+                setSel(r);
               }
             }}
           >
@@ -660,6 +686,15 @@ function RepoDetail({ repo, onChanged }: { repo: any; onChanged: (r: any | null)
         </div>
       )}
       {repo.status === "ERROR" && repo.last_error && <div className="alert error">Последняя ошибка: {repo.last_error}</div>}
+      {repo.provider === "SSH" && (
+        <SSHSetup
+          repo={repo}
+          onResetHostKey={async () => {
+            const r = await act.run(() => api.patch(`/repositories/${repo.id}`, { reset_host_key: true }), "Ключ сервера сброшен: при следующем сканировании он будет запомнен заново.");
+            if (r) onChanged(r);
+          }}
+        />
+      )}
       <Tabs active={tab} onChange={setTab} tabs={[{ key: "scans", label: "Сканирования" }, { key: "files", label: "Файлы" }, { key: "symbols", label: "Символы" }]} />
       {tab !== "scans" && <input placeholder={tab === "files" ? "путь" : "имя"} value={q} onChange={(e) => setQ(e.target.value)} />}
       {tab === "scans" && running && <p className="muted">Сканирование идёт… страница обновится сама.</p>}
@@ -716,21 +751,25 @@ function RepoDetail({ repo, onChanged }: { repo: any; onChanged: (r: any | null)
           <Field label="URL репозитория (https)">
             <input value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} placeholder="https://github.com/user/repo" />
           </Field>
-          <Field label="Ветка">
-            <input value={edit.default_branch} onChange={(e) => setEdit({ ...edit, default_branch: e.target.value })} />
-          </Field>
-          <label className="small">
-            <input type="checkbox" checked={edit.change_token} onChange={(e) => setEdit({ ...edit, change_token: e.target.checked })} /> Заменить токен
-          </label>
-          {edit.change_token && (
+          {repo.provider !== "SSH" && (
+            <>
+              <Field label="Ветка">
+                <input value={edit.default_branch} onChange={(e) => setEdit({ ...edit, default_branch: e.target.value })} />
+              </Field>
+              <label className="small">
+                <input type="checkbox" checked={edit.change_token} onChange={(e) => setEdit({ ...edit, change_token: e.target.checked })} /> Заменить токен
+              </label>
+            </>
+          )}
+          {edit.change_token && repo.provider !== "SSH" && (
             <Field label="Новый токен (пусто — удалить токен, репозиторий станет публичным)">
               <input type="password" autoComplete="off" value={edit.credential} onChange={(e) => setEdit({ ...edit, credential: e.target.value })} placeholder="github_pat_…" />
             </Field>
           )}
           <button
-            disabled={!/^https:\/\//.test(edit.url.trim()) || act.busy}
+            disabled={!(repo.provider === "SSH" ? /^ssh:\/\//.test(edit.url.trim()) : /^https:\/\//.test(edit.url.trim())) || act.busy}
             onClick={async () => {
-              const body: any = { url: edit.url.trim(), default_branch: edit.default_branch.trim() };
+              const body: any = repo.provider === "SSH" ? { url: edit.url.trim() } : { url: edit.url.trim(), default_branch: edit.default_branch.trim() };
               if (edit.change_token) body.credential = edit.credential;
               const r = await act.run(() => api.patch(`/repositories/${repo.id}`, body), "Сохранено. Запустите сканирование заново.");
               if (r) {
@@ -778,6 +817,68 @@ function ScanSummary({ scan }: { scan: any }) {
         ]}
       />
       {scan.status === "PARTIAL" && <p className="muted small">Часть файлов не удалось разобрать — подробности в колонке «Ошибки».</p>}
+    </div>
+  );
+}
+
+function sshParts(url: string) {
+  const m = /^ssh:\/\/([^@/]+)@([^:/]+)(?::(\d+))?(\/.*)$/.exec(url ?? "");
+  return m ? { user: m[1], host: m[2], port: m[3] ?? "22", path: m[4].replace(/\/+$/, "") } : { user: "pam-reader", host: "сервер", port: "22", path: "/var/www/app" };
+}
+
+function SSHSetup({ repo, onResetHostKey }: { repo: any; onResetHostKey: () => void }) {
+  const [open, setOpen] = useState(!repo.last_scanned_sha);
+  const p = sshParts(repo.url);
+  const line = `restrict,command="/usr/lib/openssh/sftp-server -R" ${repo.ssh_public_key ?? ""}`;
+  const home = `/home/${p.user}`;
+  const script = [
+    `# 1. Отдельный пользователь без пароля`,
+    `sudo adduser --disabled-password --gecos "" ${p.user}`,
+    ``,
+    `# 2. Право читать только папку с кодом (нужен пакет acl: sudo apt install acl)`,
+    `sudo setfacl -R -m u:${p.user}:rX ${p.path}`,
+    `sudo setfacl -R -d -m u:${p.user}:rX ${p.path}`,
+    `# доступ к родительским папкам только «пройти», без просмотра`,
+    `d=$(dirname ${p.path}); while [ "$d" != "/" ]; do sudo setfacl -m u:${p.user}:x "$d"; d=$(dirname "$d"); done`,
+    `# запретить чтение .env и ключей даже на уровне сервера`,
+    `sudo find ${p.path} \\( -name ".env" -o -name ".env.*" ! -name ".env.example" -o -name "*.key" -o -name "*.pem" \\) -exec setfacl -m u:${p.user}:--- {} +`,
+    ``,
+    `# 3. Ключ системы: только чтение файлов по SFTP, без команд и туннелей`,
+    `sudo mkdir -p ${home}/.ssh`,
+    `echo '${line}' | sudo tee ${home}/.ssh/authorized_keys`,
+    `sudo chown -R ${p.user}: ${home}/.ssh && sudo chmod 700 ${home}/.ssh && sudo chmod 600 ${home}/.ssh/authorized_keys`,
+  ].join("\n");
+  return (
+    <div className="card" style={{ margin: "8px 0", padding: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <b>Доступ к серверу {p.host}</b>
+        <button className="ghost small" onClick={() => setOpen(!open)}>{open ? "Скрыть инструкцию" : "Показать инструкцию"}</button>
+      </div>
+      <p className="muted small" style={{ margin: "4px 0" }}>
+        Ключ сервера: {repo.ssh_host_key ? <span className="mono">{repo.ssh_host_key}</span> : "ещё не подключались (запомнится при первом сканировании)"}
+        {repo.ssh_host_key && (
+          <button className="ghost small" onClick={onResetHostKey} style={{ marginLeft: 8 }}>
+            Сбросить
+          </button>
+        )}
+      </p>
+      {open && (
+        <>
+          <p className="small">
+            Выполните на сервере под администратором (sudo). Система получит право только <b>читать файлы</b> в папке <span className="mono">{p.path}</span> по SFTP: запускать команды, писать файлы и открывать туннели этим ключом нельзя.
+            Файлы .env, ключи и сертификаты система не скачивает, а последние команды закрывают их и на уровне сервера.
+          </p>
+          <textarea readOnly value={script} rows={16} className="mono small" style={{ width: "100%" }} onFocus={(e) => e.currentTarget.select()} />
+          <p className="muted small">
+            Если на сервере CentOS/RHEL/Alma, путь к sftp-server другой: замените <span className="mono">/usr/lib/openssh/sftp-server</span> на <span className="mono">/usr/libexec/openssh/sftp-server</span>
+            (проверить: <span className="mono">ls /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server</span>). Порт SSH {p.port} должен быть доступен с этого компьютера.
+            Затем нажмите «Сканировать».
+          </p>
+          <Field label="Только публичный ключ (если добавляете вручную)">
+            <input readOnly value={repo.ssh_public_key ?? ""} className="mono small" onFocus={(e) => e.currentTarget.select()} />
+          </Field>
+        </>
+      )}
     </div>
   );
 }

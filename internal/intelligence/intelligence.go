@@ -29,6 +29,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/database"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/jobs"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/redact"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/sshutil"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/projects"
 )
 
@@ -151,7 +152,8 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 		Branch       string     `db:"default_branch"`
 		LocalPath    *string    `db:"local_path"`
 		CredentialID *uuid.UUID `db:"credential_id"`
-	}](s.db.Q(ctx).Query(ctx, `SELECT project_id, provider, url, default_branch, local_path, credential_id FROM repositories WHERE id=$1`, sc.RepositoryID))
+		SSHHostKey   *string    `db:"ssh_host_key"`
+	}](s.db.Q(ctx).Query(ctx, `SELECT project_id, provider, url, default_branch, local_path, credential_id, ssh_host_key FROM repositories WHERE id=$1`, sc.RepositoryID))
 	if err != nil {
 		return s.fail(ctx, sc, err)
 	}
@@ -163,8 +165,19 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 	}
 	dir := ""
 	branchNote := ""
+	sshHead := ""
 	if repo.Provider == "LOCAL" && repo.LocalPath != nil {
 		dir = *repo.LocalPath
+	} else if repo.Provider == "SSH" {
+		dir = filepath.Join(s.dataDir, "repos", sc.RepositoryID.String())
+		res, err := s.syncSSH(ctx, sc.RepositoryID, repo.ProjectID, repo.URL, token, repo.SSHHostKey, dir)
+		if err != nil {
+			_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET status='ERROR', last_error=$2 WHERE id=$1`, sc.RepositoryID, redact.Text(err.Error()))
+			return s.fail(ctx, sc, err)
+		}
+		_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET status='CONNECTED', last_error=NULL, last_fetched_at=now() WHERE id=$1`, sc.RepositoryID)
+		sshHead = res.Digest
+		branchNote = sshNote(res)
 	} else {
 		dir = filepath.Join(s.dataDir, "repos", sc.RepositoryID.String())
 		used, err := s.syncRepo(ctx, dir, repo.URL, repo.Branch, repo.Provider, token)
@@ -180,13 +193,19 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 		}
 		_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET status='CONNECTED', last_error=NULL, last_fetched_at=now() WHERE id=$1`, sc.RepositoryID)
 	}
-	head, _ := git(ctx, dir, "", nil, "rev-parse", "HEAD")
-	head = strings.TrimSpace(head)
+	head := sshHead
+	if repo.Provider != "SSH" {
+		head, _ = git(ctx, dir, "", nil, "rev-parse", "HEAD")
+		head = strings.TrimSpace(head)
+	}
 	if !reSHA.MatchString(head) {
 		head = ""
 	}
 	var changed, deleted []string
 	mode := sc.Mode
+	if repo.Provider == "SSH" {
+		mode = "FULL" // a server copy has no commit history to diff
+	}
 	if mode == "INCREMENTAL" && sc.BaseSHA != nil && head != "" {
 		if *sc.BaseSHA == head {
 			changed, deleted = nil, nil
@@ -602,4 +621,48 @@ func (s *Service) RemoveClone(repoID uuid.UUID) {
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(s.dataDir, "repos", repoID.String()))
+}
+
+// syncSSH copies the code from a server over read-only SFTP and pins the server key on first use.
+func (s *Service) syncSSH(ctx context.Context, repoID, projectID uuid.UUID, rawURL, privateKey string, hostKey *string, dir string) (*sshSyncResult, error) {
+	t, err := sshutil.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if privateKey == "" {
+		return nil, errors.New("у источника нет ключа SSH")
+	}
+	known := ""
+	if hostKey != nil {
+		known = *hostKey
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	res, err := sshSync(cctx, dir, t, []byte(privateKey), known)
+	if err != nil {
+		return nil, err
+	}
+	if known == "" && res.HostKey != "" {
+		_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET ssh_host_key=$2 WHERE id=$1 AND ssh_host_key IS NULL`, repoID, res.HostKey)
+		_, _ = s.audit.Log(ctx, "repository.host_key_trusted", &projectID, "repository", repoID, map[string]any{"host": t.Addr(), "fingerprint": res.HostKey})
+	}
+	return res, nil
+}
+
+func sshNote(r *sshSyncResult) string {
+	parts := []string{fmt.Sprintf("Скопировано с сервера по SFTP (только чтение): %d файлов, %.1f МБ.", r.Files, float64(r.Bytes)/(1<<20))}
+	if n := len(r.SkippedSecrets); n > 0 {
+		names := r.SkippedSecrets
+		if n > 10 {
+			names = names[:10]
+		}
+		parts = append(parts, fmt.Sprintf("Не скачивались файлы с секретами (%d): %s.", n, strings.Join(names, ", ")))
+	}
+	if r.SkippedOther > 0 {
+		parts = append(parts, fmt.Sprintf("Пропущено логов, архивов, медиа и больших файлов: %d.", r.SkippedOther))
+	}
+	if r.Truncated {
+		parts = append(parts, "Достигнут лимит объёма: скопирована только часть файлов.")
+	}
+	return strings.Join(parts, " ")
 }

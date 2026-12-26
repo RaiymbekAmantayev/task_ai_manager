@@ -19,6 +19,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/apperr"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/database"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/redact"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/sshutil"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/secrets"
 )
 
@@ -514,10 +515,12 @@ type Repository struct {
 	LastError      *string    `db:"last_error" json:"last_error"`
 	LastFetchedAt  *time.Time `db:"last_fetched_at" json:"last_fetched_at"`
 	LastScannedSHA *string    `db:"last_scanned_sha" json:"last_scanned_sha"`
+	SSHPublicKey   *string    `db:"ssh_public_key" json:"ssh_public_key"`
+	SSHHostKey     *string    `db:"ssh_host_key" json:"ssh_host_key"`
 	CreatedAt      time.Time  `db:"created_at" json:"created_at"`
 }
 
-const repoCols = `id, project_id, provider, url, default_branch, (credential_id IS NOT NULL) AS has_credential, status, last_error, last_fetched_at, last_scanned_sha, created_at`
+const repoCols = `id, project_id, provider, url, default_branch, (credential_id IS NOT NULL) AS has_credential, status, last_error, last_fetched_at, last_scanned_sha, ssh_public_key, ssh_host_key, created_at`
 
 type RepositoryInput struct {
 	ProjectID         uuid.UUID `json:"project_id"`
@@ -543,7 +546,19 @@ func (s *Service) AddRepository(ctx context.Context, in RepositoryInput) (*Repos
 	if in.DefaultBranch == "" {
 		in.DefaultBranch = "main"
 	}
-	if err := validateRepoURL(in.URL); err != nil {
+	in.Provider = strings.ToUpper(in.Provider)
+	if in.Provider == "LOCAL" {
+		return nil, apperr.Validation("provider LOCAL is not available through the API")
+	}
+	if in.Provider == "SSH" {
+		if _, err := sshutil.Parse(in.URL); err != nil {
+			return nil, apperr.Validation(err.Error())
+		}
+		if in.Credential != "" {
+			return nil, apperr.Validation("для SSH пароль или ключ не вводятся: система создаст свой ключ только для чтения")
+		}
+		in.DefaultBranch = "-"
+	} else if err := validateRepoURL(in.URL); err != nil {
 		return nil, err
 	}
 	if d, err := s.denylisted(ctx, in.URL); err != nil {
@@ -554,7 +569,18 @@ func (s *Service) AddRepository(ctx context.Context, in RepositoryInput) (*Repos
 	var r Repository
 	err := s.db.WithTx(ctx, func(ctx context.Context) error {
 		var credID *uuid.UUID
-		if in.Credential != "" {
+		var pubKey *string
+		if in.Provider == "SSH" {
+			priv, pub, err := sshutil.GenerateKey("pam-readonly")
+			if err != nil {
+				return err
+			}
+			id, err := s.secrets.Put(ctx, "REPOSITORY", "repository ssh key", priv)
+			if err != nil {
+				return err
+			}
+			credID, pubKey = &id, &pub
+		} else if in.Credential != "" {
 			id, err := s.secrets.Put(ctx, "REPOSITORY", "repository credential", []byte(in.Credential))
 			if err != nil {
 				return err
@@ -562,8 +588,8 @@ func (s *Service) AddRepository(ctx context.Context, in RepositoryInput) (*Repos
 			credID = &id
 		}
 		var err error
-		r, err = database.CollectOne[Repository](s.db.Q(ctx).Query(ctx, `INSERT INTO repositories (project_id, provider, url, default_branch, credential_id, created_by)
-			VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+repoCols, in.ProjectID, in.Provider, in.URL, in.DefaultBranch, credID, a.UserID))
+		r, err = database.CollectOne[Repository](s.db.Q(ctx).Query(ctx, `INSERT INTO repositories (project_id, provider, url, default_branch, credential_id, ssh_public_key, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+repoCols, in.ProjectID, in.Provider, in.URL, in.DefaultBranch, credID, pubKey, a.UserID))
 		if err != nil {
 			return database.MapError(err)
 		}
@@ -633,7 +659,8 @@ func validateRepoURL(raw string) error {
 type RepositoryUpdate struct {
 	URL           *string `json:"url"`
 	DefaultBranch *string `json:"default_branch"`
-	Credential    *string `json:"credential"` // new token; "" removes the stored token
+	Credential    *string `json:"credential"`     // new token; "" removes the stored token
+	ResetHostKey  bool    `json:"reset_host_key"` // SSH: forget the pinned server key (after a server reinstall)
 }
 
 // UpdateRepository changes the URL, branch or token of a connected repository.
@@ -646,9 +673,18 @@ func (s *Service) UpdateRepository(ctx context.Context, id uuid.UUID, in Reposit
 	err = s.db.WithTx(ctx, func(ctx context.Context) error {
 		details := map[string]any{}
 		newURL := cur.URL
+		resetHost := in.ResetHostKey
 		if in.URL != nil && strings.TrimSpace(*in.URL) != cur.URL {
 			newURL = strings.TrimSpace(*in.URL)
-			if err := validateRepoURL(newURL); err != nil {
+			if cur.Provider == "SSH" {
+				nt, err := sshutil.Parse(newURL)
+				if err != nil {
+					return apperr.Validation(err.Error())
+				}
+				if ot, err := sshutil.Parse(cur.URL); err != nil || ot.Addr() != nt.Addr() {
+					resetHost = true // another server: its key must be trusted again
+				}
+			} else if err := validateRepoURL(newURL); err != nil {
 				return err
 			}
 			if d, err := s.denylisted(ctx, newURL); err != nil {
@@ -668,6 +704,12 @@ func (s *Service) UpdateRepository(ctx context.Context, id uuid.UUID, in Reposit
 			return database.MapError(err)
 		}
 		var dropCred *uuid.UUID
+		if in.Credential != nil && cur.Provider == "SSH" {
+			return apperr.Validation("для SSH ключ создаёт система; пароль или ключ вводить не нужно")
+		}
+		if resetHost {
+			details["host_key_reset"] = true
+		}
 		if in.Credential != nil {
 			switch {
 			case *in.Credential == "" && credID != nil:
@@ -696,8 +738,9 @@ func (s *Service) UpdateRepository(ctx context.Context, id uuid.UUID, in Reposit
 		r, err = database.CollectOne[Repository](s.db.Q(ctx).Query(ctx, `UPDATE repositories SET url=$2, default_branch=$3, credential_id=$4,
 			status='CONNECTED', last_error=NULL,
 			last_scanned_sha = CASE WHEN url=$2 THEN last_scanned_sha ELSE NULL END,
-			last_fetched_at = CASE WHEN url=$2 THEN last_fetched_at ELSE NULL END
-			WHERE id=$1 RETURNING `+repoCols, id, newURL, branch, credID))
+			last_fetched_at = CASE WHEN url=$2 THEN last_fetched_at ELSE NULL END,
+			ssh_host_key = CASE WHEN $5 THEN NULL ELSE ssh_host_key END
+			WHERE id=$1 RETURNING `+repoCols, id, newURL, branch, credID, resetHost))
 		if err != nil {
 			return database.MapError(err)
 		}
