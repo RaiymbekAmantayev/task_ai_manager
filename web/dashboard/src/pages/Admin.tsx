@@ -6,6 +6,22 @@ import { KNOWLEDGE_TYPES, ProjectPicker, ROLES } from "./common";
 
 // ---------- users & invitations ----------
 
+/** Projects the invited person joins with the invitation's role. */
+function InviteProjects({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const list = useLoad(() => api.get("/projects?status=ACTIVE"), []);
+  const projects: any[] = list.data?.items ?? [];
+  return (
+    <div className="checks">
+      {projects.map((p) => (
+        <label key={p.id} className="check">
+          <input type="checkbox" checked={value.includes(p.id)} onChange={(e) => onChange(e.target.checked ? [...value, p.id] : value.filter((v) => v !== p.id))} />
+          {p.name}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export function UsersPage() {
   const users = useLoad(() => api.get("/users"), []);
   const invites = useLoad(() => api.get("/invitations"), []);
@@ -100,7 +116,10 @@ export function UsersPage() {
           <Field label="Роль">
             <Select value={inv.role} onChange={(v) => setInv({ ...inv, role: v })} options={ROLES} />
           </Field>
-          <Field label="Telegram ID приглашённого" hint="Рекомендуется: приглашение сработает только для этого аккаунта.">
+          <Field label="Проекты" hint="Без проекта бот не сможет принять от человека задачу.">
+            <InviteProjects value={inv.projects ?? []} onChange={(projects) => setInv({ ...inv, projects })} />
+          </Field>
+          <Field label="Telegram ID (необязательно)" hint="Оставьте пустым, если не знаете: отправьте человеку ссылку. Ссылка одноразовая, войдёт тот, кто откроет её первым.">
             <input value={inv.intended_telegram_id} onChange={(e) => setInv({ ...inv, intended_telegram_id: e.target.value.replace(/\D/g, "") })} />
           </Field>
           <Field label="Срок, часов">
@@ -109,7 +128,14 @@ export function UsersPage() {
           <button
             disabled={act.busy || !inv.display_name}
             onClick={async () => {
-              const r = await act.run(() => api.post("/invitations", { ...inv, intended_telegram_id: inv.intended_telegram_id ? Number(inv.intended_telegram_id) : null }));
+              const { projects, ...body } = inv;
+              const r = await act.run(() =>
+                api.post("/invitations", {
+                  ...body,
+                  intended_telegram_id: inv.intended_telegram_id ? Number(inv.intended_telegram_id) : null,
+                  project_grants: (projects ?? []).map((p: string) => ({ project_id: p, project_role: inv.role })),
+                }),
+              );
               if (r) {
                 setInv(null);
                 setCreated(r);

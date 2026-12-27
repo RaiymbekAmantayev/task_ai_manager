@@ -258,3 +258,15 @@
 - **Тесты:** `go test ./...`; после переноса число строк во всех таблицах совпало, `/readyz` отвечает 200.
 - **Риск:** панель доступна из интернета (вход только OWNER); право на push в `master` равно правам root на сервере.
 - **Статус:** COMPLETED; секреты GitHub для автодеплоя задаёт OWNER.
+
+---
+
+## CHG-0017 — Роли отделов и проекты в приглашении
+
+- **Task ID:** TASK-ROLES-DEPARTMENTS
+- **Дата:** 2026-12-27
+- **Тип:** FEATURE
+- **Описание:** роли «ОП», «Рук. менторов», «Учебка», «Маркетолог» с правами как у «Автора обращений». В приглашении выбираются проекты; поле Telegram ID помечено необязательным.
+- **Файлы:** `internal/platform/actor/`, `internal/users/`, `internal/projects/`, `internal/tasks/`, `internal/requirements/`, `internal/telegram/`, `web/dashboard/`, `migrations/0023_department_roles.sql`
+- **Тесты:** `go test ./...`
+- **Статус:** COMPLETED.

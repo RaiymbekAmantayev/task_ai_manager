@@ -25,7 +25,7 @@ export const CHANGE_TRANSITIONS: Record<string, string[]> = {
   FAILED: ["REVERTED", "PROPOSED"],
   PARTIALLY_COMPLETED: ["REVERTED", "COMPLETED"],
 };
-export const ROLES = ["ADMIN", "DEVELOPER", "REPORTER", "VIEWER"];
+export const ROLES = ["ADMIN", "DEVELOPER", "SALES", "MENTOR_LEAD", "ACADEMIC", "MARKETER", "REPORTER", "VIEWER"];
 export const EXECUTION_POLICIES = ["SELF_SERVICE", "AI_PREPARE", "AI_EXECUTE", "BLOCKED"];
 
 /** Projects visible to the current user (cached per mount). */

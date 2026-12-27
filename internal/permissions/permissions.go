@@ -248,7 +248,7 @@ func (s *Service) Catalog(ctx context.Context) ([]PermissionInfo, map[string][]s
 		return nil, nil, err
 	}
 	templates := map[string][]string{}
-	for _, r := range []string{actor.RoleAdmin, actor.RoleDeveloper, actor.RoleReporter, actor.RoleViewer} {
+	for _, r := range actor.AssignableRoles {
 		t, err := s.RoleTemplate(ctx, r)
 		if err != nil {
 			return nil, nil, err

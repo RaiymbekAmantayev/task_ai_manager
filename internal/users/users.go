@@ -34,7 +34,7 @@ type User struct {
 
 const userCols = `id, telegram_id, telegram_username, display_name, email, role, status, timezone, deactivated_at, created_at, updated_at`
 
-var roles = []string{actor.RoleOwner, actor.RoleAdmin, actor.RoleDeveloper, actor.RoleReporter, actor.RoleViewer}
+var roles = append([]string{actor.RoleOwner}, actor.AssignableRoles...)
 
 type Service struct {
 	db    *database.DB
@@ -333,8 +333,8 @@ func (s *Service) CreateInvitation(ctx context.Context, in InvitationInput) (*In
 		return nil, "", err
 	}
 	a := actor.From(ctx)
-	if !slices.Contains([]string{actor.RoleAdmin, actor.RoleDeveloper, actor.RoleReporter, actor.RoleViewer}, in.Role) {
-		return nil, "", apperr.Validation("role must be ADMIN, DEVELOPER, REPORTER or VIEWER")
+	if !slices.Contains(actor.AssignableRoles, in.Role) {
+		return nil, "", apperr.Validation("unknown role")
 	}
 	if in.Role == actor.RoleAdmin && !a.IsOwner() {
 		return nil, "", apperr.Forbidden("only OWNER can invite ADMIN")
@@ -355,7 +355,7 @@ func (s *Service) CreateInvitation(ctx context.Context, in InvitationInput) (*In
 		}
 	}
 	for _, g := range in.ProjectGrants {
-		if !slices.Contains([]string{"ADMIN", "DEVELOPER", "REPORTER", "VIEWER"}, g.ProjectRole) {
+		if !slices.Contains(actor.AssignableRoles, g.ProjectRole) {
 			return nil, "", apperr.Validation("invalid project_role")
 		}
 		if err := s.perms.RequireProject(ctx, permissions.ManageProjects, g.ProjectID); err != nil {

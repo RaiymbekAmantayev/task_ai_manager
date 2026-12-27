@@ -97,7 +97,7 @@ func (s *Service) canSee(ctx context.Context, t *Task) error {
 		return err
 	}
 	a := actor.From(ctx)
-	if a.Kind == actor.KindUser && a.Role == actor.RoleReporter && t.CreatorID != a.UserID {
+	if a.Kind == actor.KindUser && actor.IsReporter(a.Role) && t.CreatorID != a.UserID {
 		return apperr.NotFound("task")
 	}
 	return nil
@@ -154,7 +154,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]Task, error) {
 		ids = acc
 	}
 	var creator *uuid.UUID
-	if a.Role == actor.RoleReporter {
+	if actor.IsReporter(a.Role) {
 		creator = &a.UserID
 	}
 	var mine *uuid.UUID
@@ -230,7 +230,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Task, []Duplicat
 	if !slices.Contains(Types, in.Type) {
 		return nil, nil, apperr.Validation("unknown task type")
 	}
-	if a.Role == actor.RoleReporter && !slices.Contains(ReporterTypes, in.Type) {
+	if actor.IsReporter(a.Role) && !slices.Contains(ReporterTypes, in.Type) {
 		return nil, nil, apperr.Forbidden("REPORTER can create only BUG, FEATURE and general tasks")
 	}
 	if in.Priority == "" {

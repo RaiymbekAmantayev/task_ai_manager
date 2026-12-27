@@ -29,6 +29,7 @@ const L: Record<string, string> = {
   SELF_SERVICE: "Сам пользователь", AI_PREPARE: "AI готовит", AI_EXECUTE: "AI выполняет",
   // users and roles
   OWNER: "Владелец", ADMIN: "Администратор", DEVELOPER: "Разработчик", REPORTER: "Автор обращений", VIEWER: "Наблюдатель",
+  SALES: "ОП", MENTOR_LEAD: "Рук. менторов", ACADEMIC: "Учебка", MARKETER: "Маркетолог",
   ACTIVE: "Активен", DEACTIVATED: "Отключён", ARCHIVED: "В архиве", INVITED: "Приглашён", INACTIVE: "Неактивен",
   // AI
   CONNECTED: "Подключён", AI_AVAILABLE: "AI работает", AI_DISABLED: "AI выключен", AI_UNAVAILABLE: "AI недоступен", AI_BUDGET_EXCEEDED: "Бюджет исчерпан",

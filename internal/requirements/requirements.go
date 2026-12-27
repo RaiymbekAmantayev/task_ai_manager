@@ -89,7 +89,7 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (*Request, error) {
 		return nil, err
 	}
 	a := actor.From(ctx)
-	if a.Role == actor.RoleReporter && r.CreatedBy != a.UserID {
+	if actor.IsReporter(a.Role) && r.CreatedBy != a.UserID {
 		return nil, apperr.NotFound("request")
 	}
 	return r, nil
@@ -123,7 +123,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]Request, error) {
 			where = append(where, fmt.Sprintf("r.project_id = ANY($%d)", len(args)))
 		}
 	}
-	if a := actor.From(ctx); a.Role == actor.RoleReporter {
+	if a := actor.From(ctx); actor.IsReporter(a.Role) {
 		args = append(args, a.UserID)
 		where = append(where, fmt.Sprintf("r.created_by=$%d", len(args)))
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/connectors"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/intake"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/investigations"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/actor"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/serverdb"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/users"
 )
@@ -284,8 +285,9 @@ func (b *Bot) offerTask(ctx context.Context, chat, tgID int64, text, answer, tit
 	b.mu.Lock()
 	b.drafts[tgID] = d
 	b.mu.Unlock()
-	return b.send(ctx, chat, answer, &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{{Text: "📝 Создать задачу", CallbackData: "in:ok:" + d.ID}},
-		{{Text: "✅ Всё решено — записать", CallbackData: "in:done:" + d.ID}},
-	}})
+	rows := [][]InlineButton{{{Text: "📝 Создать задачу", CallbackData: "in:ok:" + d.ID}}}
+	if a := actor.From(ctx); a != nil && !actor.IsReporter(a.Role) { // closing a task needs more rights
+		rows = append(rows, []InlineButton{{Text: "✅ Всё решено — записать", CallbackData: "in:done:" + d.ID}})
+	}
+	return b.send(ctx, chat, answer, &InlineKeyboard{InlineKeyboard: rows})
 }
