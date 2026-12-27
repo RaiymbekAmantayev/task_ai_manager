@@ -38,7 +38,7 @@ export function UsersPage() {
   };
 
   return (
-    <Page title="Пользователи" actions={<button onClick={() => setInv({ role: "DEVELOPER", display_name: "", intended_telegram_id: "", ttl_hours: 72 })}>Пригласить</button>}>
+    <Page title="Пользователи" actions={<button onClick={() => setInv({ role: "DEVELOPER", display_name: "", intended_telegram_id: "" })}>Пригласить</button>}>
       <ErrorBox error={act.error || users.error} />
       <Notice text={act.notice} />
       <Card title="Пользователи">
@@ -85,8 +85,8 @@ export function UsersPage() {
             { key: "display_name", title: "Для" },
             { key: "role", title: "Роль" },
             { key: "intended_telegram_id", title: "Telegram ID", render: (i: any) => i.intended_telegram_id ?? "любой" },
-            { key: "expires_at", title: "Истекает", render: (i: any) => fmtDate(i.expires_at) },
-            { key: "state", title: "Состояние", render: (i: any) => (i.redeemed_at ? "использовано" : i.revoked_at ? "отозвано" : new Date(i.expires_at) < new Date() ? "истекло" : "активно") },
+            { key: "expires_at", title: "Истекает", render: (i: any) => (i.expires_at ? fmtDate(i.expires_at) : "бессрочно") },
+            { key: "state", title: "Состояние", render: (i: any) => (i.redeemed_at ? "использовано" : i.revoked_at ? "отозвано" : i.expires_at && new Date(i.expires_at) < new Date() ? "истекло" : "активно") },
             {
               key: "a",
               title: "",
@@ -119,11 +119,8 @@ export function UsersPage() {
           <Field label="Проекты" hint="Без проекта бот не сможет принять от человека задачу.">
             <InviteProjects value={inv.projects ?? []} onChange={(projects) => setInv({ ...inv, projects })} />
           </Field>
-          <Field label="Telegram ID (необязательно)" hint="Оставьте пустым, если не знаете: отправьте человеку ссылку. Ссылка одноразовая, войдёт тот, кто откроет её первым.">
+          <Field label="Telegram ID (необязательно)" hint="Оставьте пустым, если не знаете: отправьте человеку ссылку. Ссылка бессрочная и одноразовая: войдёт тот, кто откроет её первым. Ненужную отзовите в списке.">
             <input value={inv.intended_telegram_id} onChange={(e) => setInv({ ...inv, intended_telegram_id: e.target.value.replace(/\D/g, "") })} />
-          </Field>
-          <Field label="Срок, часов">
-            <input type="number" min={1} max={336} value={inv.ttl_hours} onChange={(e) => setInv({ ...inv, ttl_hours: Number(e.target.value) })} />
           </Field>
           <button
             disabled={act.busy || !inv.display_name}

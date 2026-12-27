@@ -307,7 +307,6 @@ type InvitationInput struct {
 	IntendedTelegramID *int64         `json:"intended_telegram_id"`
 	GlobalPermissions  []string       `json:"global_permissions"`
 	ProjectGrants      []ProjectGrant `json:"project_grants"`
-	TTLHours           int            `json:"ttl_hours"`
 }
 
 type Invitation struct {
@@ -319,7 +318,7 @@ type Invitation struct {
 	GlobalPermissions  []string        `db:"global_permissions" json:"global_permissions"`
 	CreatedBy          uuid.UUID       `db:"created_by" json:"created_by"`
 	CreatedAt          time.Time       `db:"created_at" json:"created_at"`
-	ExpiresAt          time.Time       `db:"expires_at" json:"expires_at"`
+	ExpiresAt          *time.Time      `db:"expires_at" json:"expires_at"` // nil = no limit
 	RedeemedAt         *time.Time      `db:"redeemed_at" json:"redeemed_at"`
 	RedeemedBy         *uuid.UUID      `db:"redeemed_by" json:"redeemed_by"`
 	RevokedAt          *time.Time      `db:"revoked_at" json:"revoked_at"`
@@ -338,9 +337,6 @@ func (s *Service) CreateInvitation(ctx context.Context, in InvitationInput) (*In
 	}
 	if in.Role == actor.RoleAdmin && !a.IsOwner() {
 		return nil, "", apperr.Forbidden("only OWNER can invite ADMIN")
-	}
-	if in.TTLHours <= 0 || in.TTLHours > 24*14 {
-		in.TTLHours = 72
 	}
 	if in.GlobalPermissions == nil {
 		tpl, err := s.perms.RoleTemplate(ctx, in.Role)
@@ -376,9 +372,9 @@ func (s *Service) CreateInvitation(ctx context.Context, in InvitationInput) (*In
 	err := s.db.WithTx(ctx, func(ctx context.Context) error {
 		var err error
 		inv, err = database.CollectOne[Invitation](s.db.Q(ctx).Query(ctx, `INSERT INTO user_invitations
-			(token_hash, role, display_name, intended_telegram_id, project_grants, global_permissions, created_by, expires_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7, now() + make_interval(hours => $8)) RETURNING `+invCols,
-			crypto.HashToken(token), in.Role, dn, in.IntendedTelegramID, grants, in.GlobalPermissions, a.UserID, in.TTLHours))
+			(token_hash, role, display_name, intended_telegram_id, project_grants, global_permissions, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+invCols,
+			crypto.HashToken(token), in.Role, dn, in.IntendedTelegramID, grants, in.GlobalPermissions, a.UserID))
 		if err != nil {
 			return err
 		}
@@ -432,7 +428,7 @@ func (s *Service) Redeem(ctx context.Context, token string, telegramID int64, us
 			return apperr.Rule("invitation_revoked", "invitation was revoked")
 		case inv.RedeemedAt != nil:
 			return apperr.Rule("invitation_used", "invitation was already used")
-		case time.Now().After(inv.ExpiresAt):
+		case inv.ExpiresAt != nil && time.Now().After(*inv.ExpiresAt):
 			return apperr.Rule("invitation_expired", "invitation expired")
 		case inv.IntendedTelegramID != nil && *inv.IntendedTelegramID != telegramID:
 			return apperr.Rule("invitation_other_account", "invitation is issued for another Telegram account")

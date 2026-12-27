@@ -407,7 +407,7 @@ func createInvite(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("invitation %s (expires %s)\n", inv.ID, inv.ExpiresAt.Format(time.RFC3339))
+		fmt.Printf("invitation %s (single use, no expiry)\n", inv.ID)
 		fmt.Println("Send this to the person; they open the bot and send:")
 		fmt.Println("/start inv_" + token)
 		if cfg.TelegramEnabled {

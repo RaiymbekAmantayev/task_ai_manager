@@ -82,7 +82,7 @@ ALTER TABLE tasks
 | project_grants | jsonb NOT NULL DEFAULT '[]' | `[{project_id, project_role, permissions[]}]` |
 | global_permissions | text[] NOT NULL DEFAULT '{}' | |
 | created_by | uuid FK | |
-| expires_at | timestamptz NOT NULL | по умолчанию +72 ч |
+| expires_at | timestamptz NULL | NULL = бессрочно (по умолчанию) |
 | redeemed_at, redeemed_by | timestamptz, uuid NULL | одноразовое |
 | revoked_at | timestamptz NULL | |
 

@@ -270,3 +270,16 @@
 - **Файлы:** `internal/platform/actor/`, `internal/users/`, `internal/projects/`, `internal/tasks/`, `internal/requirements/`, `internal/telegram/`, `web/dashboard/`, `migrations/0023_department_roles.sql`
 - **Тесты:** `go test ./...`
 - **Статус:** COMPLETED.
+
+---
+
+## CHG-0018 — Бессрочные приглашения
+
+- **Task ID:** TASK-INVITE-NO-EXPIRY
+- **Дата:** 2026-12-27
+- **Тип:** FEATURE
+- **Описание:** ссылки-приглашения больше не истекают, включая уже созданные (кроме использованных и отозванных). Остаются одноразовыми, их можно отозвать.
+- **Файлы:** `internal/users/`, `cmd/server/`, `web/dashboard/`, `migrations/0024_invitations_never_expire.sql`
+- **Тесты:** `internal/app/invitation_expiry_test.go`
+- **Риск:** неиспользованная ссылка, попавшая к постороннему, действует, пока её не отзовут.
+- **Статус:** COMPLETED.

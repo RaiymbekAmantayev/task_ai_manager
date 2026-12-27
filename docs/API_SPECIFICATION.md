@@ -71,7 +71,7 @@
 | POST | `/users/{id}/deactivate` | can_manage_users | немедленный отзыв сессий (§6.3) |
 | POST | `/users/{id}/reactivate` | OWNER | |
 | PATCH | `/users/me/preferences` | auth | timezone, notification preferences |
-| POST | `/invitations` | can_manage_users | `{ role, intended_telegram_id?, global_permissions[], project_grants[], ttl_hours? }` → `{ id, invite_link, expires_at }` (ссылка показывается один раз) |
+| POST | `/invitations` | can_manage_users | `{ role, intended_telegram_id?, global_permissions[], project_grants[] }` → `{ id, invite_link, expires_at }` (ссылка показывается один раз) |
 | GET | `/invitations` | can_manage_users | |
 | POST | `/invitations/{id}/revoke` | can_manage_users | |
 | GET | `/permissions` | auth | справочник прав + шаблоны ролей |
