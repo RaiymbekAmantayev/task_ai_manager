@@ -107,6 +107,18 @@ func (a *API) coreRoutes(r chi.Router) {
 		}
 		return list(a.app.Users.Directory(r.Context(), pid))
 	}))
+	r.Get("/users/memberships", a.ok(func(r *http.Request) (any, error) { return list(a.app.Projects.Memberships(r.Context())) }))
+	r.Put("/users/{id}/access", a.none(func(r *http.Request) error {
+		uid, err := id(r, "id")
+		if err != nil {
+			return err
+		}
+		in, err := decode[projects.AccessInput](r)
+		if err != nil {
+			return err
+		}
+		return a.app.Projects.SetUserAccess(r.Context(), uid, in)
+	}))
 	r.Get("/users/{id}", a.ok(func(r *http.Request) (any, error) {
 		uid, err := id(r, "id")
 		if err != nil {

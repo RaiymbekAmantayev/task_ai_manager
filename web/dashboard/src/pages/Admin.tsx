@@ -7,8 +7,8 @@ import { KNOWLEDGE_TYPES, ProjectPicker, roleOptions, useRoles } from "./common"
 
 // ---------- users & invitations ----------
 
-/** Projects the invited person joins with the invitation's role. */
-function InviteProjects({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+/** Active projects a person works in. */
+function ProjectChecks({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const list = useLoad(() => api.get("/projects?status=ACTIVE"), []);
   const projects: any[] = list.data?.items ?? [];
   return (
@@ -116,6 +116,9 @@ export function UsersPage() {
   const users = useLoad(() => api.get("/users"), []);
   const invites = useLoad(() => api.get("/invitations"), []);
   const perms = useLoad(() => api.get("/permissions"), []);
+  const { me } = useAuth();
+  const members = useLoad(() => (me?.is_owner ? api.get("/users/memberships") : Promise.resolve(null)), [me?.is_owner]);
+  const projectsOf = (id: string): any[] => (members.data?.items ?? []).filter((m: any) => m.user_id === id);
   const act = useAction();
   const [inv, setInv] = useState<any>(null);
   const [created, setCreated] = useState<any>(null);
@@ -130,7 +133,7 @@ export function UsersPage() {
 
   return (
     <Page title="Пользователи" actions={<button onClick={() => setInv({ role: "DEVELOPER", display_name: "", intended_telegram_id: "" })}>Пригласить</button>}>
-      <ErrorBox error={act.error || users.error} />
+      <ErrorBox error={act.error || users.error || members.error} />
       <Notice text={act.notice} />
       <Card title="Пользователи">
         <Table
@@ -139,6 +142,11 @@ export function UsersPage() {
             { key: "display_name", title: "Имя" },
             { key: "telegram_username", title: "Telegram", render: (u: any) => (u.telegram_username ? "@" + u.telegram_username : u.telegram_id ?? "—") },
             { key: "role", title: "Роль", render: (u: any) => <Badge value={u.role} /> },
+            {
+              key: "projects",
+              title: "Проекты",
+              render: (u: any) => <span className="small">{u.role === "OWNER" ? "все" : projectsOf(u.id).map((m) => m.project_name).join(", ") || "—"}</span>,
+            },
             { key: "status", title: "Статус", render: (u: any) => <Badge value={u.status} /> },
             { key: "created_at", title: "Создан", render: (u: any) => fmtDate(u.created_at) },
             {
@@ -147,7 +155,11 @@ export function UsersPage() {
               render: (u: any) =>
                 u.role !== "OWNER" && (
                   <div className="actions">
-                    <button className="ghost small" onClick={() => setEdit({ id: u.id, display_name: u.display_name, role: u.role, timezone: u.timezone })}>
+                    <button
+                      className="ghost small"
+                      disabled={me?.is_owner && !members.data}
+                      onClick={() => setEdit({ id: u.id, display_name: u.display_name, role: u.role, oldRole: u.role, timezone: u.timezone, projects: projectsOf(u.id).map((m) => m.project_id) })}
+                    >
                       Изменить
                     </button>
                     <button className="ghost small" onClick={() => openPerms(u)}>
@@ -209,7 +221,7 @@ export function UsersPage() {
             <Select value={inv.role} onChange={(v) => setInv({ ...inv, role: v })} options={roleOptions(roles.data)} />
           </Field>
           <Field label="Проекты" hint="Без проекта бот не сможет принять от человека задачу.">
-            <InviteProjects value={inv.projects ?? []} onChange={(projects) => setInv({ ...inv, projects })} />
+            <ProjectChecks value={inv.projects ?? []} onChange={(projects) => setInv({ ...inv, projects })} />
           </Field>
           <Field label="Telegram ID (необязательно)" hint="Оставьте пустым, если не знаете: отправьте человеку ссылку. Ссылка бессрочная и одноразовая: войдёт тот, кто откроет её первым. Ненужную отзовите в списке.">
             <input value={inv.intended_telegram_id} onChange={(e) => setInv({ ...inv, intended_telegram_id: e.target.value.replace(/\D/g, "") })} />
@@ -251,21 +263,37 @@ export function UsersPage() {
       )}
       {edit && (
         <Modal title="Пользователь" onClose={() => setEdit(null)}>
+          <ErrorBox error={act.error} />
           <Field label="Имя">
             <input value={edit.display_name} onChange={(e) => setEdit({ ...edit, display_name: e.target.value })} />
           </Field>
           <Field label="Роль">
-            <Select value={edit.role} onChange={(v) => setEdit({ ...edit, role: v })} options={roleOptions(roles.data, edit.role)} />
+            <Select value={edit.role} onChange={(v) => setEdit({ ...edit, role: v })} options={roleOptions(roles.data, edit.oldRole)} />
           </Field>
+          {me?.is_owner && edit.role !== edit.oldRole && (
+            <div className="alert warn">Права человека заменятся на права новой роли во всех его проектах. Настроенное вручную сбросится.</div>
+          )}
+          {me?.is_owner && (
+            <Field label="Проекты" hint="Без проекта бот не сможет принять от человека задачу.">
+              <ProjectChecks value={edit.projects} onChange={(projects) => setEdit({ ...edit, projects })} />
+            </Field>
+          )}
           <Field label="Часовой пояс">
             <input value={edit.timezone} onChange={(e) => setEdit({ ...edit, timezone: e.target.value })} />
           </Field>
           <button
+            disabled={act.busy || !edit.display_name.trim()}
             onClick={async () => {
-              const r = await act.run(() => api.patch(`/users/${edit.id}`, { display_name: edit.display_name, role: edit.role, timezone: edit.timezone }), "Сохранено");
+              const person = { display_name: edit.display_name, timezone: edit.timezone };
+              const r = await act.run(async () => {
+                if (me?.is_owner) await api.put(`/users/${edit.id}/access`, { role: edit.role, project_ids: edit.projects });
+                return api.patch(`/users/${edit.id}`, me?.is_owner ? person : { ...person, role: edit.role });
+              }, "Сохранено");
               if (r) {
                 setEdit(null);
                 users.reload();
+                members.reload();
+                roles.reload();
               }
             }}
           >

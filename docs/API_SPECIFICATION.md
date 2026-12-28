@@ -68,6 +68,8 @@
 | GET | `/users` | can_manage_users | список, фильтры `role`, `status` |
 | GET | `/users/{id}` | can_manage_users или сам пользователь | |
 | PATCH | `/users/{id}` | can_manage_users (+ ограничения §3.3) | `display_name`, `role`, `timezone` |
+| GET | `/users/memberships` | OWNER | кто в каких активных проектах |
+| PUT | `/users/{id}/access` | OWNER | `role`, `project_ids`: роль и полный список активных проектов; новая роль заменяет права |
 | POST | `/users/{id}/deactivate` | can_manage_users | немедленный отзыв сессий (§6.3) |
 | POST | `/users/{id}/reactivate` | OWNER | |
 | PATCH | `/users/me/preferences` | auth | timezone, notification preferences |
