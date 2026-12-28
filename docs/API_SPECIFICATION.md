@@ -76,6 +76,7 @@
 | POST | `/invitations` | can_manage_users | `{ role, intended_telegram_id?, global_permissions[], project_grants[] }` → `{ id, invite_link, expires_at }` (ссылка показывается один раз) |
 | GET | `/invitations` | can_manage_users | |
 | POST | `/invitations/{id}/revoke` | can_manage_users | |
+| PATCH | `/invitations/{id}` | OWNER | `role`, `project_ids` неиспользованного приглашения; ссылка не меняется |
 | GET | `/permissions` | auth | справочник прав + шаблоны ролей |
 | GET | `/users/{id}/permissions` | can_manage_users | глобальные + по проектам |
 | PUT | `/users/{id}/permissions` | can_manage_users | замена набора глобальных прав (нельзя выдать отсутствующее у себя) |

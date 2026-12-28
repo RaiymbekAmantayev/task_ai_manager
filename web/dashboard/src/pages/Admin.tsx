@@ -122,6 +122,9 @@ export function UsersPage() {
   const act = useAction();
   const [inv, setInv] = useState<any>(null);
   const [created, setCreated] = useState<any>(null);
+  const [invEdit, setInvEdit] = useState<any>(null);
+  const projects = useLoad(() => api.get("/projects"), []);
+  const projectName = (id: string) => projects.data?.items?.find((p: any) => p.id === id)?.name ?? "?";
   const [edit, setEdit] = useState<any>(null);
   const [permEdit, setPermEdit] = useState<any>(null);
   const roles = useRoles();
@@ -187,7 +190,8 @@ export function UsersPage() {
           empty="Приглашений нет"
           columns={[
             { key: "display_name", title: "Для" },
-            { key: "role", title: "Роль" },
+            { key: "role", title: "Роль", render: (i: any) => <Badge value={i.role} /> },
+            { key: "projects", title: "Проекты", render: (i: any) => <span className="small">{(i.project_grants ?? []).map((g: any) => projectName(g.project_id)).join(", ") || "—"}</span> },
             { key: "intended_telegram_id", title: "Telegram ID", render: (i: any) => i.intended_telegram_id ?? "любой" },
             { key: "expires_at", title: "Истекает", render: (i: any) => (i.expires_at ? fmtDate(i.expires_at) : "бессрочно") },
             { key: "state", title: "Состояние", render: (i: any) => (i.redeemed_at ? "использовано" : i.revoked_at ? "отозвано" : i.expires_at && new Date(i.expires_at) < new Date() ? "истекло" : "активно") },
@@ -197,15 +201,25 @@ export function UsersPage() {
               render: (i: any) =>
                 !i.redeemed_at &&
                 !i.revoked_at && (
-                  <button
-                    className="ghost small"
-                    onClick={async () => {
-                      await act.run(() => api.post(`/invitations/${i.id}/revoke`), "Отозвано");
-                      invites.reload();
-                    }}
-                  >
-                    Отозвать
-                  </button>
+                  <div className="actions">
+                    {me?.is_owner && (
+                      <button
+                        className="ghost small"
+                        onClick={() => setInvEdit({ id: i.id, name: i.display_name, role: i.role, oldRole: i.role, projects: (i.project_grants ?? []).map((g: any) => g.project_id) })}
+                      >
+                        Изменить
+                      </button>
+                    )}
+                    <button
+                      className="ghost small"
+                      onClick={async () => {
+                        await act.run(() => api.post(`/invitations/${i.id}/revoke`), "Отозвано");
+                        invites.reload();
+                      }}
+                    >
+                      Отозвать
+                    </button>
+                  </div>
                 ),
             },
           ]}
@@ -245,6 +259,33 @@ export function UsersPage() {
             }}
           >
             Создать
+          </button>
+        </Modal>
+      )}
+      {invEdit && (
+        <Modal title={`Приглашение: ${invEdit.name ?? "без имени"}`} onClose={() => setInvEdit(null)}>
+          <ErrorBox error={act.error} />
+          <p className="muted small">Ссылка останется прежней.</p>
+          <Field label="Роль">
+            <Select value={invEdit.role} onChange={(v) => setInvEdit({ ...invEdit, role: v })} options={roleOptions(roles.data, invEdit.oldRole)} />
+          </Field>
+          <Field label="Проекты" hint="Без проекта бот не сможет принять от человека задачу.">
+            <ProjectChecks value={invEdit.projects} onChange={(projects) => setInvEdit({ ...invEdit, projects })} />
+          </Field>
+          <button
+            disabled={act.busy}
+            onClick={async () => {
+              const r = await act.run(async () => {
+                await api.patch(`/invitations/${invEdit.id}`, { role: invEdit.role, project_ids: invEdit.projects });
+                return true;
+              }, "Приглашение изменено");
+              if (r) {
+                setInvEdit(null);
+                invites.reload();
+              }
+            }}
+          >
+            Сохранить
           </button>
         </Modal>
       )}

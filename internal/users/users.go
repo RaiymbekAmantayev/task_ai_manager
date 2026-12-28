@@ -400,6 +400,75 @@ func (s *Service) ListInvitations(ctx context.Context) ([]Invitation, error) {
 	return database.CollectRows[Invitation](s.db.Q(ctx).Query(ctx, `SELECT `+invCols+` FROM user_invitations ORDER BY created_at DESC LIMIT 200`))
 }
 
+type InvitationUpdate struct {
+	Role       string       `json:"role"`
+	ProjectIDs *[]uuid.UUID `json:"project_ids"` // the full list; required, so a missing list never removes projects
+}
+
+// UpdateInvitation changes the role and projects of an invitation nobody has used yet. Its link stays the same.
+func (s *Service) UpdateInvitation(ctx context.Context, id uuid.UUID, in InvitationUpdate) error {
+	if err := s.perms.RequireOwner(ctx, "invitation.update"); err != nil {
+		return err
+	}
+	if in.ProjectIDs == nil {
+		return apperr.Validation("project_ids is required")
+	}
+	return s.db.WithTx(ctx, func(ctx context.Context) error {
+		q := s.db.Q(ctx)
+		inv, err := database.CollectOne[Invitation](q.Query(ctx, `SELECT `+invCols+` FROM user_invitations WHERE id=$1 FOR UPDATE`, id))
+		if err != nil {
+			return database.MapError(err)
+		}
+		if inv.RedeemedAt != nil || inv.RevokedAt != nil {
+			return apperr.Rule("invitation_closed", "приглашение уже использовано или отозвано")
+		}
+		global := inv.GlobalPermissions
+		newRole := in.Role != inv.Role
+		if newRole {
+			if ok, err := s.perms.Assignable(ctx, in.Role); err != nil {
+				return err
+			} else if !ok {
+				return apperr.Validation("unknown role")
+			}
+			if global, err = s.perms.RoleTemplate(ctx, in.Role); err != nil {
+				return err
+			}
+		}
+		var old []ProjectGrant
+		if err := json.Unmarshal(inv.ProjectGrants, &old); err != nil {
+			return err
+		}
+		grants := []ProjectGrant{}
+		for _, pid := range *in.ProjectIDs {
+			if slices.ContainsFunc(grants, func(g ProjectGrant) bool { return g.ProjectID == pid }) {
+				continue
+			}
+			g := ProjectGrant{ProjectID: pid, ProjectRole: in.Role}
+			if i := slices.IndexFunc(old, func(g ProjectGrant) bool { return g.ProjectID == pid }); i >= 0 && !newRole {
+				g = old[i]
+			} else {
+				var status string
+				if err := q.QueryRow(ctx, `SELECT status FROM projects WHERE id=$1`, pid).Scan(&status); err != nil {
+					return database.MapError(err)
+				}
+				if status != "ACTIVE" {
+					return apperr.Rule("project_archived", "project is archived")
+				}
+			}
+			grants = append(grants, g)
+		}
+		raw, err := json.Marshal(grants)
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `UPDATE user_invitations SET role=$2, project_grants=$3, global_permissions=$4 WHERE id=$1`, id, in.Role, raw, global); err != nil {
+			return err
+		}
+		_, err = s.audit.Log(ctx, "invitation.updated", nil, "invitation", id, map[string]any{"old_role": inv.Role, "role": in.Role, "projects": *in.ProjectIDs})
+		return err
+	})
+}
+
 func (s *Service) RevokeInvitation(ctx context.Context, id uuid.UUID) error {
 	if err := s.perms.Require(ctx, permissions.ManageUsers, nil); err != nil {
 		return err

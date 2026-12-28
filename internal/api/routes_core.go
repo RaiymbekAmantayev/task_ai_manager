@@ -219,6 +219,17 @@ func (a *API) coreRoutes(r chi.Router) {
 			"note": "Ссылка показывается один раз. Передайте её приглашённому лично."}, nil
 	}))
 	r.Get("/invitations", a.ok(func(r *http.Request) (any, error) { return list(a.app.Users.ListInvitations(r.Context())) }))
+	r.Patch("/invitations/{id}", a.none(func(r *http.Request) error {
+		iid, err := id(r, "id")
+		if err != nil {
+			return err
+		}
+		in, err := decode[users.InvitationUpdate](r)
+		if err != nil {
+			return err
+		}
+		return a.app.Users.UpdateInvitation(r.Context(), iid, in)
+	}))
 	r.Post("/invitations/{id}/revoke", a.none(func(r *http.Request) error {
 		iid, err := id(r, "id")
 		if err != nil {
