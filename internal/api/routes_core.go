@@ -351,6 +351,7 @@ func (a *API) coreRoutes(r chi.Router) {
 		}
 		return one(a.app.Projects.AddRepository(r.Context(), in))
 	}))
+	r.Get("/repositories/token-sources", a.ok(func(r *http.Request) (any, error) { return list(a.app.Projects.TokenSources(r.Context())) }))
 	r.Get("/repositories/{id}", a.ok(func(r *http.Request) (any, error) {
 		rid, err := id(r, "id")
 		if err != nil {

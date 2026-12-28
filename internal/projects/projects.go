@@ -529,6 +529,8 @@ type RepositoryInput struct {
 	DefaultBranch     string    `json:"default_branch"`
 	Credential        string    `json:"credential"`
 	ConfirmDenylisted bool      `json:"confirm_denylisted"`
+	// CredentialFrom reuses the stored token of another connected repository on the same host.
+	CredentialFrom *uuid.UUID `json:"credential_from"`
 }
 
 func (s *Service) AddRepository(ctx context.Context, in RepositoryInput) (*Repository, error) {
@@ -560,6 +562,22 @@ func (s *Service) AddRepository(ctx context.Context, in RepositoryInput) (*Repos
 		in.DefaultBranch = "-"
 	} else if err := validateRepoURL(in.URL); err != nil {
 		return nil, err
+	}
+	if in.CredentialFrom != nil {
+		if in.Provider == "SSH" || in.Credential != "" {
+			return nil, apperr.Validation("выберите что-то одно: новый токен или сохранённый")
+		}
+		src, err := s.Repository(ctx, *in.CredentialFrom, permissions.ManageProjects)
+		if err != nil {
+			return nil, err
+		}
+		// The token must never be sent to a host it was not entered for.
+		if src.Provider == "SSH" || !src.HasCredential || !sameHost(src.URL, in.URL) {
+			return nil, apperr.Validation("токен этого репозитория нельзя использовать: он сохранён для другого сайта или отсутствует")
+		}
+		if in.Credential, err = s.RepositoryCredential(ctx, src.ID); err != nil {
+			return nil, err
+		}
 	}
 	if d, err := s.denylisted(ctx, in.URL); err != nil {
 		return nil, err
@@ -593,7 +611,7 @@ func (s *Service) AddRepository(ctx context.Context, in RepositoryInput) (*Repos
 		if err != nil {
 			return database.MapError(err)
 		}
-		_, err = s.audit.Log(ctx, "repository.connected", &in.ProjectID, "repository", r.ID, map[string]any{"url": in.URL, "provider": in.Provider, "credential_set": credID != nil})
+		_, err = s.audit.Log(ctx, "repository.connected", &in.ProjectID, "repository", r.ID, map[string]any{"url": in.URL, "provider": in.Provider, "credential_set": credID != nil, "credential_from": in.CredentialFrom})
 		return err
 	})
 	if err != nil {
@@ -607,6 +625,21 @@ func (s *Service) Repositories(ctx context.Context, projectID uuid.UUID) ([]Repo
 		return nil, err
 	}
 	return database.CollectRows[Repository](s.db.Q(ctx).Query(ctx, `SELECT `+repoCols+` FROM repositories WHERE project_id=$1 ORDER BY created_at`, projectID))
+}
+
+// TokenSources lists the repositories whose stored token can be reused for a new one. The token itself is never returned.
+func (s *Service) TokenSources(ctx context.Context) ([]Repository, error) {
+	if !actor.From(ctx).IsOwner() {
+		return nil, apperr.Forbidden("only OWNER can reuse stored tokens")
+	}
+	return database.CollectRows[Repository](s.db.Q(ctx).Query(ctx, `SELECT `+repoCols+` FROM repositories
+		WHERE credential_id IS NOT NULL AND provider<>'SSH' ORDER BY url, created_at`))
+}
+
+func sameHost(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	return errA == nil && errB == nil && ua.Host != "" && ua.Scheme == ub.Scheme && strings.EqualFold(ua.Host, ub.Host)
 }
 
 // Repository returns a repository after checking access.

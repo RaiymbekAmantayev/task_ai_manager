@@ -295,3 +295,15 @@
 - **Файлы:** `internal/intelligence/`, `internal/knowledge/`, `internal/intake/`, `internal/ai/`, `internal/projects/`, `internal/app/`, `web/dashboard/`
 - **Тесты:** `internal/intelligence/docs_test.go`, `internal/app/docs_sync_test.go`
 - **Статус:** COMPLETED.
+
+---
+
+## CHG-0020 — Документы из корня репозитория и повторное использование токена
+
+- **Task ID:** TASK-KNOWLEDGE-ROOT-DOCS
+- **Дата:** 2026-12-28
+- **Тип:** FEATURE
+- **Описание:** в базу знаний попадают и `.md` из корня источника, кроме служебных (`README`, `CLAUDE`, `AGENTS`, `CHANGELOG` и подобных). При подключении репозитория можно взять сохранённый токен другого репозитория на том же сайте; значение токена не показывается.
+- **Файлы:** `internal/intelligence/`, `internal/projects/`, `internal/api/`, `web/dashboard/`
+- **Тесты:** `internal/intelligence/docs_test.go`, `internal/app/token_reuse_test.go`
+- **Статус:** COMPLETED.

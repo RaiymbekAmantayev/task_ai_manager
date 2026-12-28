@@ -19,8 +19,8 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/redact"
 )
 
-// Project documentation kept next to the code: every Markdown file under docs/ai/ of a connected source
-// becomes entries of the knowledge base and follows the file on each scan.
+// Project documentation kept next to the code: every Markdown file under docs/ai/ or in the root
+// of a connected source becomes entries of the knowledge base and follows the file on each scan.
 
 const (
 	docsDir = "docs/ai/"
@@ -31,13 +31,17 @@ const (
 	docsFormat       = "v1:" // change it when the splitting changes, so unchanged files are imported again
 )
 
+// Root files that address people on GitHub or coding tools rather than describe the system.
+var notProjectDocs = map[string]bool{"readme.md": true, "claude.md": true, "agents.md": true, "changelog.md": true, "change_log.md": true,
+	"contributing.md": true, "license.md": true, "security.md": true, "code_of_conduct.md": true}
+
 func isProjectDoc(f FileInfo) bool {
 	p := strings.ToLower(f.Path)
 	return f.Category != "EXCLUDED_SECRET" && f.ExcludedReason == "" && path.Ext(p) == ".md" &&
-		(strings.HasPrefix(p, docsDir) || strings.Contains(p, "/"+docsDir))
+		(strings.HasPrefix(p, docsDir) || strings.Contains(p, "/"+docsDir) || !strings.Contains(p, "/") && !notProjectDocs[p])
 }
 
-// syncDocs brings the knowledge entries of one source in line with its docs/ai files.
+// syncDocs brings the knowledge entries of one source in line with its documentation files.
 func (s *Service) syncDocs(ctx context.Context, repoID, projectID uuid.UUID, dir string, files []FileInfo, complete bool) (found, updated int, errs []string) {
 	refs := []string{}
 	for _, f := range files {

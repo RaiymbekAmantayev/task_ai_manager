@@ -543,6 +543,7 @@ export function RepositoriesPage() {
   const repos = useLoad(() => (pid ? api.get(`/repositories?project_id=${pid}`) : Promise.resolve({ items: [] })), [pid]);
   const act = useAction();
   const [add, setAdd] = useState<any>(null);
+  const tokens = useLoad(() => (add ? api.get("/repositories/token-sources") : Promise.resolve({ items: [] })), [!!add]);
   const [sel, setSel] = useState<any>(null);
   return (
     <Page title="Репозитории" actions={pid && <button onClick={() => setAdd({ provider: "GITHUB", url: "", default_branch: "main", credential: "" })}>Подключить</button>}>
@@ -586,7 +587,7 @@ export function RepositoriesPage() {
             },
           ]}
         />
-        <p className="muted small">Источники обновляются сами каждые 5 часов. Файлы .md из папки docs/ai/ попадают в базу знаний. Код читается только для анализа, файлы с секретами (.env, ключи) пропускаются.</p>
+        <p className="muted small">Источники обновляются сами каждые 5 часов. Файлы .md из корня (кроме README и CLAUDE) и из папки docs/ai/ попадают в базу знаний. Код читается только для анализа, файлы с секретами (.env, ключи) пропускаются.</p>
       </Card>
       {sel && (
         <RepoDetail
@@ -627,21 +628,40 @@ export function RepositoriesPage() {
           ) : (
             <>
               <Field label="URL репозитория (https)">
-                <input value={add.url} onChange={(e) => setAdd({ ...add, url: e.target.value })} placeholder="https://github.com/user/repo" />
+                <input value={add.url} onChange={(e) => setAdd({ ...add, url: e.target.value, credential_from: "" })} placeholder="https://github.com/user/repo" />
               </Field>
               <Field label="Ветка по умолчанию">
                 <input value={add.default_branch} onChange={(e) => setAdd({ ...add, default_branch: e.target.value })} />
               </Field>
               <p className="muted small">Если такой ветки нет, при сканировании будет взята основная ветка репозитория.</p>
-              <Field label="Токен (read-only, для приватных репозиториев)">
-                <input type="password" autoComplete="off" value={add.credential} onChange={(e) => setAdd({ ...add, credential: e.target.value })} placeholder="github_pat_…" />
-              </Field>
+              {(() => {
+                const saved = (tokens.data?.items ?? []).filter((r: any) => urlHost(r.url) === urlHost(add.url));
+                return (
+                  <>
+                    {saved.length > 0 && (
+                      <Field label="Сохранённый токен" hint="Сработает, если этому токену на GitHub открыт и новый репозиторий.">
+                        <Select
+                          value={add.credential_from ?? ""}
+                          onChange={(v) => setAdd({ ...add, credential_from: v, credential: "" })}
+                          options={saved.map((r: any) => ({ value: r.id, label: `Взять токен от ${r.url.replace(/^https:\/\/[^/]+\//, "")}` }))}
+                          placeholder="Не использовать"
+                        />
+                      </Field>
+                    )}
+                    {!add.credential_from && (
+                      <Field label="Токен (read-only, для приватных репозиториев)">
+                        <input type="password" autoComplete="off" value={add.credential} onChange={(e) => setAdd({ ...add, credential: e.target.value })} placeholder="github_pat_…" />
+                      </Field>
+                    )}
+                  </>
+                );
+              })()}
             </>
           )}
           <button
             disabled={!(add.provider === "SSH" ? /^ssh:\/\//.test(add.url.trim()) : /^https:\/\//.test(add.url.trim())) || act.busy}
             onClick={async () => {
-              const body = add.provider === "SSH" ? { provider: "SSH", url: add.url.trim(), project_id: pid } : { ...add, project_id: pid };
+              const body = add.provider === "SSH" ? { provider: "SSH", url: add.url.trim(), project_id: pid } : { ...add, credential_from: add.credential_from || null, project_id: pid };
               const r: any = await act.run(() => api.post("/repositories", body), add.provider === "SSH" ? "Источник добавлен. Добавьте ключ на сервер по инструкции ниже." : "Репозиторий подключён");
               if (r) {
                 setAdd(null);
@@ -656,6 +676,14 @@ export function RepositoriesPage() {
       )}
     </Page>
   );
+}
+
+function urlHost(u: string) {
+  try {
+    return new URL(u.trim()).host;
+  } catch {
+    return "";
+  }
 }
 
 function RepoDetail({ repo, onChanged }: { repo: any; onChanged: (r: any | null) => void }) {
@@ -831,7 +859,7 @@ function ScanSummary({ scan }: { scan: any }) {
       <KV
         items={[
           ["Файлов", s.files ?? "—"],
-          ["Документы docs/ai", s.docs === undefined ? "—" : s.docs ? `${s.docs}, обновлено: ${s.docs_updated}` : "нет файлов .md в docs/ai/"],
+          ["Документы для базы знаний", s.docs === undefined ? "—" : s.docs ? `${s.docs}, обновлено: ${s.docs_updated}` : "нет файлов .md в корне и в docs/ai/"],
           ["Языки", topList(s.languages)],
           ["Фреймворки", s.frameworks?.length ? s.frameworks.join(", ") : "не определены"],
           ["Зависимостей", s.dependencies_count ?? 0],
