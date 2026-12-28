@@ -283,3 +283,15 @@
 - **Тесты:** `internal/app/invitation_expiry_test.go`
 - **Риск:** неиспользованная ссылка, попавшая к постороннему, действует, пока её не отзовут.
 - **Статус:** COMPLETED.
+
+---
+
+## CHG-0019 — База знаний из файлов docs/ai
+
+- **Task ID:** TASK-KNOWLEDGE-DOCS-SYNC
+- **Дата:** 2026-12-28
+- **Тип:** FEATURE
+- **Описание:** подключённые источники (git и SSH) обновляются каждые 5 часов. Файлы `docs/ai/**/*.md` делятся по заголовкам и попадают в базу знаний; неизменённые не перезаписываются, записи удалённых файлов помечаются устаревшими. Прерванное перезапуском сканирование больше не блокирует источник. Сводка репозитория обновляется только при полном сканировании.
+- **Файлы:** `internal/intelligence/`, `internal/knowledge/`, `internal/intake/`, `internal/ai/`, `internal/projects/`, `internal/app/`, `web/dashboard/`
+- **Тесты:** `internal/intelligence/docs_test.go`, `internal/app/docs_sync_test.go`
+- **Статус:** COMPLETED.

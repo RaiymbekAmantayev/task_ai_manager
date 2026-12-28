@@ -238,6 +238,54 @@ func (s *Service) UpsertSystem(ctx context.Context, in Input) error {
 	})
 }
 
+// DocumentSource marks entries that follow a Markdown file of a connected source. Edit the file, not the entry.
+const DocumentSource = "REPO_DOC"
+
+// ReplaceDocument stores the parts of one document (ref) in place of its previous version and reports
+// whether anything changed. The same version in the same project is left untouched.
+func (s *Service) ReplaceDocument(ctx context.Context, projectID uuid.UUID, ref, version string, parts []Input) (bool, error) {
+	changed := false
+	err := s.db.WithTx(ctx, func(ctx context.Context) error {
+		q := s.db.Q(ctx)
+		var same bool
+		if err := q.QueryRow(ctx, `SELECT coalesce(bool_and(project_id=$2 AND source_version IS NOT DISTINCT FROM $3), false)
+			FROM project_knowledge WHERE source_type=$4 AND source_ref=$1`, ref, projectID, version, DocumentSource).Scan(&same); err != nil {
+			return err
+		}
+		if same {
+			return nil
+		}
+		tag, err := q.Exec(ctx, `DELETE FROM project_knowledge WHERE source_type=$2 AND source_ref=$1`, ref, DocumentSource)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 && len(parts) == 0 {
+			return nil
+		}
+		changed = true
+		for _, in := range parts {
+			if err := s.validate(&in); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `INSERT INTO project_knowledge (project_id, knowledge_type, title, content, source_type, source_ref, source_version, confidence, verification_status)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, projectID, in.Type, in.Title, in.Content, DocumentSource, ref, version, in.Confidence, in.VerificationStatus); err != nil {
+				return err
+			}
+		}
+		_, err = s.audit.Log(ctx, "knowledge.document_synced", &projectID, "knowledge", ref, map[string]any{"parts": len(parts)})
+		return err
+	})
+	return changed, err
+}
+
+// RetireDocuments marks documents whose ref starts with prefix and is not in keep as outdated.
+// Their version is cleared, so a file that comes back is imported again.
+func (s *Service) RetireDocuments(ctx context.Context, prefix string, keep []string) error {
+	_, err := s.db.Q(ctx).Exec(ctx, `UPDATE project_knowledge SET verification_status='OUTDATED', source_version=NULL
+		WHERE source_type=$1 AND starts_with(source_ref, $2) AND NOT (source_ref = ANY($3)) AND source_version IS NOT NULL`, DocumentSource, prefix, keep)
+	return err
+}
+
 func nullStr(s string) *string {
 	if strings.TrimSpace(s) == "" {
 		return nil

@@ -166,6 +166,7 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 	dir := ""
 	branchNote := ""
 	sshHead := ""
+	complete := true // the whole source was read
 	if repo.Provider == "LOCAL" && repo.LocalPath != nil {
 		dir = *repo.LocalPath
 	} else if repo.Provider == "SSH" {
@@ -177,6 +178,7 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 		}
 		_, _ = s.db.Pool.Exec(ctx, `UPDATE repositories SET status='CONNECTED', last_error=NULL, last_fetched_at=now() WHERE id=$1`, sc.RepositoryID)
 		sshHead = res.Digest
+		complete = !res.Truncated
 		branchNote = sshNote(res)
 	} else {
 		dir = filepath.Join(s.dataDir, "repos", sc.RepositoryID.String())
@@ -245,6 +247,7 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 				return nil
 			}
 			if len(files) >= maxFiles {
+				complete = false
 				return filepath.SkipAll
 			}
 			info, err := d.Info()
@@ -318,6 +321,11 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 	if branchNote != "" {
 		summary["note"] = branchNote
 	}
+	if mode == "FULL" {
+		found, updated, docErrs := s.syncDocs(ctx, sc.RepositoryID, repo.ProjectID, dir, files, complete && len(errs) == 0)
+		summary["docs"], summary["docs_updated"] = found, updated
+		errs = append(errs, docErrs...)
+	}
 	sumJSON, _ := json.Marshal(summary)
 	if errs == nil {
 		errs = []string{}
@@ -373,6 +381,9 @@ func (s *Service) RunScan(ctx context.Context, scanID uuid.UUID) error {
 	})
 	if err != nil {
 		return s.fail(ctx, sc, err)
+	}
+	if mode != "FULL" {
+		return nil // counts of the changed files only: not a summary of the repository
 	}
 	// keep an architecture summary in the knowledge base (unverified, system generated)
 	_ = s.knowledge.UpsertSystem(ctx, knowledge.Input{ProjectID: repo.ProjectID, Type: "ARCHITECTURE", Title: "Сводка сканирования репозитория " + repo.URL,

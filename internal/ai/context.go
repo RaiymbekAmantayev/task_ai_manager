@@ -287,7 +287,7 @@ func (s *Service) addKnowledge(ctx context.Context, b *ctxBuilder, projectID uui
 		return
 	}
 	rows, err := s.db.Q(ctx).Query(ctx, `SELECT id, knowledge_type, title, left(content, 2000), verification_status FROM project_knowledge
-		WHERE project_id=$1 AND search @@ to_tsquery('simple', $2) ORDER BY ts_rank(search, to_tsquery('simple', $2)) DESC LIMIT 5`,
+		WHERE project_id=$1 AND verification_status<>'OUTDATED' AND search @@ to_tsquery('simple', $2) ORDER BY ts_rank(search, to_tsquery('simple', $2)) DESC LIMIT 5`,
 		projectID, strings.Join(words, " | "))
 	if err != nil {
 		return

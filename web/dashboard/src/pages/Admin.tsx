@@ -478,13 +478,14 @@ export function KnowledgePage() {
             { key: "knowledge_type", title: "Раздел" },
             { key: "snippet", title: "Фрагмент", render: (k: any) => <span className="small">{k.snippet ?? k.content?.slice(0, 120)}</span> },
             { key: "confidence", title: "Достоверность", render: (k: any) => <Badge value={k.confidence} /> },
-            { key: "ai", title: "", render: (k: any) => (k.ai_generated ? <Badge value="AI" /> : "") },
+            { key: "ai", title: "", render: (k: any) => (k.verification_status === "OUTDATED" ? <span className="muted small">устарело</span> : k.source_type === "REPO_DOC" ? <span className="muted small">из файла</span> : k.ai_generated ? <Badge value="AI" /> : "") },
             { key: "updated_at", title: "Обновлено", render: (k: any) => fmtDate(k.updated_at) },
           ]}
         />
       </Card>
       {edit && (
         <Modal title={edit.id ? "Запись базы знаний" : "Новая запись"} onClose={() => setEdit(null)}>
+          {edit.source_type === "REPO_DOC" && <div className="alert warn">Запись создана из файла {edit.source_ref?.split(":").slice(1).join(":")}. Меняйте сам файл: правки здесь заменятся, когда он обновится.</div>}
           <Field label="Раздел">
             <Select value={edit.knowledge_type} onChange={(v) => setEdit({ ...edit, knowledge_type: v })} options={KNOWLEDGE_TYPES} />
           </Field>
@@ -560,7 +561,8 @@ export function RepositoriesPage() {
             { key: "default_branch", title: "Ветка", render: (r: any) => (r.provider === "SSH" ? "—" : r.default_branch) },
             { key: "has_credential", title: "Доступ", render: (r: any) => (r.provider === "SSH" ? "ключ SSH" : r.has_credential ? "токен сохранён" : "публичный") },
             { key: "status", title: "Статус", render: (r: any) => <Badge value={r.status} title={r.last_error ?? ""} /> },
-            { key: "last_scanned_sha", title: "Последний скан", render: (r: any) => <span className="mono small">{r.last_scanned_sha?.slice(0, 10) ?? "—"}</span> },
+            { key: "last_fetched_at", title: "Обновлено", render: (r: any) => (r.last_fetched_at ? fmtDate(r.last_fetched_at) : "—") },
+            { key: "last_scanned_sha", title: "Версия", render: (r: any) => <span className="mono small">{r.last_scanned_sha?.slice(0, 10) ?? "—"}</span> },
             {
               key: "a",
               title: "",
@@ -569,12 +571,12 @@ export function RepositoriesPage() {
                   <button
                     className="ghost small"
                     onClick={async () => {
-                      await act.run(() => api.post(`/repositories/${r.id}/scans`, { full: false }), "Сканирование запущено (read-only)");
+                      await act.run(() => api.post(`/repositories/${r.id}/scans`, { full: true }), "Обновление запущено: код только читается");
                       repos.reload();
                       setSel(r);
                     }}
                   >
-                    Сканировать
+                    Обновить сейчас
                   </button>
                   <button className="ghost small" onClick={() => setSel({ ...r, _edit: Date.now() })}>
                     Изменить
@@ -584,7 +586,7 @@ export function RepositoriesPage() {
             },
           ]}
         />
-        <p className="muted small">Код читается только для анализа. Файлы с секретами (.env, ключи) исключаются из индекса автоматически.</p>
+        <p className="muted small">Источники обновляются сами каждые 5 часов. Файлы .md из папки docs/ai/ попадают в базу знаний. Код читается только для анализа, файлы с секретами (.env, ключи) пропускаются.</p>
       </Card>
       {sel && (
         <RepoDetail
@@ -829,6 +831,7 @@ function ScanSummary({ scan }: { scan: any }) {
       <KV
         items={[
           ["Файлов", s.files ?? "—"],
+          ["Документы docs/ai", s.docs === undefined ? "—" : s.docs ? `${s.docs}, обновлено: ${s.docs_updated}` : "нет файлов .md в docs/ai/"],
           ["Языки", topList(s.languages)],
           ["Фреймворки", s.frameworks?.length ? s.frameworks.join(", ") : "не определены"],
           ["Зависимостей", s.dependencies_count ?? 0],

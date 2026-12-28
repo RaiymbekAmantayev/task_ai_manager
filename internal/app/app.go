@@ -139,6 +139,7 @@ func (a *App) RegisterJobs() {
 	a.Jobs.Every("customer_approval.expire", seconds(300), a.CustomerApproval.ExpireDue)
 	a.Jobs.Every("approvals.expire", seconds(300), a.Approvals.ExpireDue)
 	a.Jobs.Every("task_images.cleanup", seconds(3600), a.TaskImages.Cleanup)
+	a.Jobs.Every("repositories.sync", seconds(600), a.Intelligence.SyncDue) // each source every intelligence.SyncEvery
 	a.Jobs.Every("ai.queue", seconds(3), a.AI.ProcessQueue)
 	a.Jobs.Every("ai.reservations", seconds(600), a.AI.ExpireReservations)
 }

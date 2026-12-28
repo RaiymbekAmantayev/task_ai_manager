@@ -788,7 +788,8 @@ func (s *Service) DeleteRepository(ctx context.Context, id uuid.UUID) error {
 				return database.MapError(err)
 			}
 		}
-		if _, err := q.Exec(ctx, `UPDATE project_knowledge SET verification_status='OUTDATED' WHERE source_type='REPO_SCAN' AND source_ref=$1`, id.String()); err != nil {
+		if _, err := q.Exec(ctx, `UPDATE project_knowledge SET verification_status='OUTDATED'
+			WHERE (source_type='REPO_SCAN' AND source_ref=$1) OR (source_type='REPO_DOC' AND starts_with(source_ref, $1 || ':'))`, id.String()); err != nil {
 			return err
 		}
 		if credID != nil {

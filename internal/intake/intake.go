@@ -91,6 +91,10 @@ func (s *Service) Analyze(ctx context.Context, message string, projects []Projec
 	if internal {
 		texts = s.relevantKnowledge(ctx, message, ids)
 	}
+	chosen := make([]uuid.UUID, 0, len(texts))
+	for id := range texts {
+		chosen = append(chosen, id)
+	}
 	for _, p := range projects {
 		sb.WriteString("- key=" + p.Key + " | " + p.Name)
 		if internal {
@@ -106,7 +110,7 @@ func (s *Service) Analyze(ctx context.Context, message string, projects []Projec
 			continue
 		}
 		for _, row := range s.strings(ctx, `SELECT id::text || E'\t' || title FROM project_knowledge
-			WHERE project_id=$1 AND verification_status<>'OUTDATED' ORDER BY title LIMIT 60`, p.ID) {
+			WHERE project_id=$1 AND verification_status<>'OUTDATED' ORDER BY id = ANY($2) DESC, title LIMIT 60`, p.ID, chosen) {
 			id, title, _ := strings.Cut(row, "\t")
 			knownKnowledge[title] = true
 			sb.WriteString("  Знания: " + title + "\n")
