@@ -319,3 +319,16 @@
 - **Файлы:** `internal/permissions/`, `internal/platform/actor/`, `internal/users/`, `internal/projects/`, `internal/api/`, `internal/intelligence/`, `web/dashboard/`, `migrations/0025_custom_roles.sql`
 - **Тесты:** `internal/app/custom_roles_test.go`, `internal/intelligence/docs_test.go`
 - **Статус:** COMPLETED.
+
+---
+
+## CHG-0022 — Права ролей отделов
+
+- **Task ID:** TASK-DEPARTMENT-RIGHTS
+- **Дата:** 2026-12-28
+- **Тип:** FEATURE
+- **Описание:** роли «ОП», «Рук. менторов», «Учебка», «Маркетолог» получили права «Финансиста» (в том числе расследования, просмотр кода, AI). Права получили и люди, у которых эти роли уже есть, и неиспользованные приглашения. Роли теперь редактируются в панели. Чужие задачи по-прежнему не видны.
+- **Файлы:** `migrations/0026_department_role_rights.sql`
+- **Тесты:** `internal/app/department_roles_test.go`
+- **Риск:** через расследования в боте эти люди могут получать данные учеников и сделок по своим проектам (решение OWNER).
+- **Статус:** COMPLETED.
