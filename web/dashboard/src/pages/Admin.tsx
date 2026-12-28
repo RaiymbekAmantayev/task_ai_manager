@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, fmtDate, qs } from "../api";
 import { useAuth } from "../auth";
+import { label } from "../labels";
 import { Badge, Card, ErrorBox, Field, JsonView, KV, Modal, Notice, Page, Select, Table, Tabs, useAction, useLoad } from "../ui";
-import { KNOWLEDGE_TYPES, ProjectPicker, ROLES } from "./common";
+import { KNOWLEDGE_TYPES, ProjectPicker, roleOptions, useRoles } from "./common";
 
 // ---------- users & invitations ----------
 
@@ -22,6 +23,95 @@ function InviteProjects({ value, onChange }: { value: string[]; onChange: (v: st
   );
 }
 
+const ROLE_BASES = [
+  { value: "REPORTER", label: "Автор обращений: создаёт задачи, видит только свои" },
+  { value: "VIEWER", label: "Наблюдатель: видит все задачи своих проектов" },
+  { value: "DEVELOPER", label: "Разработчик: ведёт задачи, видит код и расследования" },
+];
+
+function RolesCard({ roles, catalog, reload }: { roles: any[]; catalog: any[]; reload: () => void }) {
+  const { me } = useAuth();
+  const act = useAction();
+  const [edit, setEdit] = useState<any>(null);
+  const template = (code: string): string[] => roles.find((r) => r.code === code)?.permissions ?? [];
+  const names: Record<string, string> = Object.fromEntries(catalog.map((p: any) => [p.code, p.description]));
+  const setBase = (base: string) => setEdit((e: any) => ({ ...e, base, permissions: template(base) }));
+  const toggle = async (r: any) => {
+    await act.run(() => api.patch(`/roles/${r.code}`, { archived: !r.archived_at }), r.archived_at ? "Роль возвращена" : "Роль убрана из списка. У тех, кому она уже дана, она остаётся.");
+    reload();
+  };
+  return (
+    <Card
+      title="Роли"
+      actions={me?.is_owner && <button className="small" onClick={() => setEdit({ name: "", base: "REPORTER", permissions: template("REPORTER") })}>Добавить роль</button>}
+    >
+      <ErrorBox error={edit ? null : act.error} />
+      <Notice text={act.notice} />
+      <Table
+        rows={roles.filter((r) => r.code !== "OWNER")}
+        columns={[
+          { key: "name", title: "Название", render: (r: any) => <>{r.name}{r.archived_at && <span className="muted small"> · убрана</span>}</> },
+          { key: "base", title: "Основа", render: (r: any) => label(r.base) },
+          { key: "permissions", title: "Права", render: (r: any) => <span className="small">{r.permissions.map((p: string) => names[p] ?? p).join(", ")}</span> },
+          { key: "users", title: "Людей" },
+          {
+            key: "a",
+            title: "",
+            render: (r: any) =>
+              me?.is_owner && !r.builtin && (
+                <div className="actions">
+                  <button className="ghost small" onClick={() => setEdit({ code: r.code, name: r.name, base: r.base, permissions: r.permissions })}>Изменить</button>
+                  <button className="ghost small" onClick={() => toggle(r)}>{r.archived_at ? "Вернуть" : "Убрать"}</button>
+                </div>
+              ),
+          },
+        ]}
+      />
+      {edit && (
+        <Modal title={edit.code ? "Изменить роль" : "Новая роль"} onClose={() => setEdit(null)}>
+          <ErrorBox error={act.error} />
+          <Field label="Название">
+            <input value={edit.name} maxLength={60} placeholder="Например, Бухгалтер" onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+          </Field>
+          {!edit.code && (
+            <Field label="Основа" hint="Потом изменить нельзя.">
+              <Select value={edit.base} onChange={setBase} options={ROLE_BASES} />
+            </Field>
+          )}
+          <p className="muted small">
+            Права. {edit.code ? "Изменения получат только те, кому роль дадут после сохранения." : "Можно оставить как есть."}
+          </p>
+          <div className="checks">
+            {template("DEVELOPER").map((p) => (
+              <label key={p} className="check" title={p}>
+                <input
+                  type="checkbox"
+                  checked={edit.permissions.includes(p)}
+                  onChange={(e) => setEdit({ ...edit, permissions: e.target.checked ? [...edit.permissions, p] : edit.permissions.filter((x: string) => x !== p) })}
+                />
+                {names[p] ?? p}
+              </label>
+            ))}
+          </div>
+          <button
+            disabled={act.busy || !edit.name.trim()}
+            onClick={async () => {
+              const { code, base, ...body } = edit;
+              const r = await act.run(() => (code ? api.patch(`/roles/${code}`, body) : api.post("/roles", { ...body, base })), code ? "Роль сохранена" : "Роль добавлена, её можно выбрать в приглашении");
+              if (r) {
+                setEdit(null);
+                reload();
+              }
+            }}
+          >
+            Сохранить
+          </button>
+        </Modal>
+      )}
+    </Card>
+  );
+}
+
 export function UsersPage() {
   const users = useLoad(() => api.get("/users"), []);
   const invites = useLoad(() => api.get("/invitations"), []);
@@ -31,6 +121,7 @@ export function UsersPage() {
   const [created, setCreated] = useState<any>(null);
   const [edit, setEdit] = useState<any>(null);
   const [permEdit, setPermEdit] = useState<any>(null);
+  const roles = useRoles();
 
   const openPerms = async (u: any) => {
     const r = await act.run(() => api.get(`/users/${u.id}/permissions`));
@@ -77,6 +168,7 @@ export function UsersPage() {
           ]}
         />
       </Card>
+      <RolesCard roles={roles.data ?? []} catalog={perms.data?.permissions ?? []} reload={roles.reload} />
       <Card title="Приглашения">
         <Table
           rows={invites.data?.items}
@@ -114,7 +206,7 @@ export function UsersPage() {
             <input value={inv.display_name} onChange={(e) => setInv({ ...inv, display_name: e.target.value })} />
           </Field>
           <Field label="Роль">
-            <Select value={inv.role} onChange={(v) => setInv({ ...inv, role: v })} options={ROLES} />
+            <Select value={inv.role} onChange={(v) => setInv({ ...inv, role: v })} options={roleOptions(roles.data)} />
           </Field>
           <Field label="Проекты" hint="Без проекта бот не сможет принять от человека задачу.">
             <InviteProjects value={inv.projects ?? []} onChange={(projects) => setInv({ ...inv, projects })} />
@@ -163,7 +255,7 @@ export function UsersPage() {
             <input value={edit.display_name} onChange={(e) => setEdit({ ...edit, display_name: e.target.value })} />
           </Field>
           <Field label="Роль">
-            <Select value={edit.role} onChange={(v) => setEdit({ ...edit, role: v })} options={ROLES} />
+            <Select value={edit.role} onChange={(v) => setEdit({ ...edit, role: v })} options={roleOptions(roles.data, edit.role)} />
           </Field>
           <Field label="Часовой пояс">
             <input value={edit.timezone} onChange={(e) => setEdit({ ...edit, timezone: e.target.value })} />
@@ -587,7 +679,7 @@ export function RepositoriesPage() {
             },
           ]}
         />
-        <p className="muted small">Источники обновляются сами каждые 5 часов. Файлы .md из корня (кроме README и CLAUDE) и из папки docs/ai/ попадают в базу знаний. Код читается только для анализа, файлы с секретами (.env, ключи) пропускаются.</p>
+        <p className="muted small">Источники обновляются сами каждые 5 часов. Файлы .md из корня и папки docs/ (кроме README и CLAUDE) попадают в базу знаний. Код читается только для анализа, файлы с секретами (.env, ключи) пропускаются.</p>
       </Card>
       {sel && (
         <RepoDetail
@@ -859,7 +951,7 @@ function ScanSummary({ scan }: { scan: any }) {
       <KV
         items={[
           ["Файлов", s.files ?? "—"],
-          ["Документы для базы знаний", s.docs === undefined ? "—" : s.docs ? `${s.docs}, обновлено: ${s.docs_updated}` : "нет файлов .md в корне и в docs/ai/"],
+          ["Документы для базы знаний", s.docs === undefined ? "—" : s.docs ? `${s.docs}, обновлено: ${s.docs_updated}` : "нет файлов .md в корне и в docs/"],
           ["Языки", topList(s.languages)],
           ["Фреймворки", s.frameworks?.length ? s.frameworks.join(", ") : "не определены"],
           ["Зависимостей", s.dependencies_count ?? 0],

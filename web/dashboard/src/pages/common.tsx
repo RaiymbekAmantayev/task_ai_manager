@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { registerLabels } from "../labels";
 import { Select, useLoad } from "../ui";
 
 export const TASK_STATUSES = ["PENDING", "BACKLOG", "READY", "IN_PROGRESS", "WAITING_FOR_USER", "AI_REVIEW", "HUMAN_REVIEW", "BLOCKED", "DONE", "CANCELLED"];
@@ -25,12 +26,29 @@ export const CHANGE_TRANSITIONS: Record<string, string[]> = {
   FAILED: ["REVERTED", "PROPOSED"],
   PARTIALLY_COMPLETED: ["REVERTED", "COMPLETED"],
 };
-export const ROLES = ["ADMIN", "DEVELOPER", "SALES", "MENTOR_LEAD", "ACADEMIC", "MARKETER", "REPORTER", "VIEWER"];
 export const EXECUTION_POLICIES = ["SELF_SERVICE", "AI_PREPARE", "AI_EXECUTE", "BLOCKED"];
 
 /** Projects visible to the current user (cached per mount). */
 export function useProjects() {
   return useLoad(() => api.get<{ items: any[] }>("/projects").then((r) => r.items ?? []), []);
+}
+
+/** Roles from the server. Their names are registered for label(), so badges show them too. */
+export function useRoles() {
+  return useLoad(
+    () =>
+      api.get<{ items: any[] }>("/roles").then((r) => {
+        const items = r.items ?? [];
+        registerLabels(Object.fromEntries(items.map((x) => [x.code, x.name])));
+        return items;
+      }),
+    [],
+  );
+}
+
+/** Roles that can be chosen; `current` stays in the list even when it was removed. */
+export function roleOptions(roles?: any[], current?: string) {
+  return (roles ?? []).filter((r) => r.code !== "OWNER" && (!r.archived_at || r.code === current)).map((r) => ({ value: r.code, label: r.name }));
 }
 
 /** A project picker; remembers the last choice in localStorage. */

@@ -307,3 +307,15 @@
 - **Файлы:** `internal/intelligence/`, `internal/projects/`, `internal/api/`, `web/dashboard/`
 - **Тесты:** `internal/intelligence/docs_test.go`, `internal/app/token_reuse_test.go`
 - **Статус:** COMPLETED.
+
+---
+
+## CHG-0021 — Свои роли в панели
+
+- **Task ID:** TASK-CUSTOM-ROLES
+- **Дата:** 2026-12-28
+- **Тип:** FEATURE
+- **Описание:** OWNER добавляет роли в «Пользователи» → «Роли»: название, основа (автор обращений, наблюдатель, разработчик) и права не шире, чем у разработчика. Роль можно убрать из списка и вернуть; у людей, которым она дана, она остаётся. Встроенные роли не меняются. В базу знаний попадают и `docs/*.md`.
+- **Файлы:** `internal/permissions/`, `internal/platform/actor/`, `internal/users/`, `internal/projects/`, `internal/api/`, `internal/intelligence/`, `web/dashboard/`, `migrations/0025_custom_roles.sql`
+- **Тесты:** `internal/app/custom_roles_test.go`, `internal/intelligence/docs_test.go`
+- **Статус:** COMPLETED.

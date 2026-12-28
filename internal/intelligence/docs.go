@@ -19,8 +19,8 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/redact"
 )
 
-// Project documentation kept next to the code: every Markdown file under docs/ai/ or in the root
-// of a connected source becomes entries of the knowledge base and follows the file on each scan.
+// Project documentation kept next to the code: every Markdown file in the root, directly in docs/
+// or anywhere under docs/ai/ of a connected source becomes entries of the knowledge base and follows the file on each scan.
 
 const (
 	docsDir = "docs/ai/"
@@ -38,7 +38,7 @@ var notProjectDocs = map[string]bool{"readme.md": true, "claude.md": true, "agen
 func isProjectDoc(f FileInfo) bool {
 	p := strings.ToLower(f.Path)
 	return f.Category != "EXCLUDED_SECRET" && f.ExcludedReason == "" && path.Ext(p) == ".md" &&
-		(strings.HasPrefix(p, docsDir) || strings.Contains(p, "/"+docsDir) || !strings.Contains(p, "/") && !notProjectDocs[p])
+		(strings.HasPrefix(p, docsDir) || strings.Contains(p, "/"+docsDir) || (path.Dir(p) == "." || path.Dir(p) == "docs") && !notProjectDocs[path.Base(p)])
 }
 
 // syncDocs brings the knowledge entries of one source in line with its documentation files.

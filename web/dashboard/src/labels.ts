@@ -43,6 +43,11 @@ const L: Record<string, string> = {
   EXACT: "Точно", COLLECTING: "Сбор", WAITING_FOR_CUSTOMER: "Ждёт заказчика", WAITING_CUSTOMER_APPROVAL: "Ждёт заказчика", REVIEW: "Проверка",
 };
 
+/** registerLabels adds names that come from the server (roles). */
+export function registerLabels(names: Record<string, string>) {
+  Object.assign(L, names);
+}
+
 /** label returns the Russian name of a code, or the code itself when unknown. */
 export function label(code?: string | null): string {
   if (!code) return "";

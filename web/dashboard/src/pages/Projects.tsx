@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { label } from "../labels";
 import { api, fmtDate } from "../api";
 import { useAuth } from "../auth";
 import { Badge, Card, ErrorBox, Field, KV, L, Modal, Notice, Page, Select, Table, Tabs, useAction, useLoad } from "../ui";
-import { EXECUTION_POLICIES, ROLES, TASK_TYPES } from "./common";
+import { EXECUTION_POLICIES, TASK_TYPES, roleOptions, useRoles } from "./common";
 import { Board } from "./Board";
 
 export function ProjectsPage() {
@@ -144,6 +145,7 @@ function Members({ projectId }: { projectId: string }) {
   const members = useLoad(() => api.get(`/projects/${projectId}/members`), [projectId]);
   const users = useLoad(() => (can("can_manage_users") ? api.get("/users?status=ACTIVE") : Promise.resolve({ items: [] })), []);
   const perms = useLoad(() => api.get("/permissions"), []);
+  const roles = useRoles();
   const [form, setForm] = useState({ user_id: "", project_role: "DEVELOPER" });
   const [edit, setEdit] = useState<any>(null);
   const act = useAction();
@@ -189,11 +191,11 @@ function Members({ projectId }: { projectId: string }) {
               value={form.user_id}
               onChange={(v) => setForm({ ...form, user_id: v })}
               placeholder="— выберите —"
-              options={(users.data?.items ?? []).map((u: any) => ({ value: u.id, label: `${u.display_name} (${u.role})` }))}
+              options={(users.data?.items ?? []).map((u: any) => ({ value: u.id, label: `${u.display_name} (${label(u.role)})` }))}
             />
           </Field>
           <Field label="Роль">
-            <Select value={form.project_role} onChange={(v) => setForm({ ...form, project_role: v })} options={ROLES} />
+            <Select value={form.project_role} onChange={(v) => setForm({ ...form, project_role: v })} options={roleOptions(roles.data)} />
           </Field>
           <button
             disabled={!form.user_id || act.busy}

@@ -34,7 +34,7 @@ func TestSplitDocKeepsEverythingInReadableParts(t *testing.T) {
 
 func TestProjectDocPaths(t *testing.T) {
 	for p, want := range map[string]bool{"docs/ai/a.md": true, "docs/ai/sub/b.MD": true, "backend/docs/ai/c.md": true,
-		"docs/a.md": false, "README.md": false, "CLAUDE.md": false, "KNOWLEDGE_BASE.md": true, "src/notes.md": false, "secrets.md": false, "docs/ai/data.json": false, "docs/ai/secrets.md": false, "mydocs/ai/a.md": false} {
+		"docs/knowledge-base.md": true, "docs/README.md": false, "docs/old/a.md": false, "deploy/a.md": false, "README.md": false, "CLAUDE.md": false, "KNOWLEDGE_BASE.md": true, "src/notes.md": false, "secrets.md": false, "docs/ai/data.json": false, "docs/ai/secrets.md": false, "mydocs/ai/a.md": false} {
 		if got := isProjectDoc(Classify(p, 10)); got != want {
 			t.Errorf("%s: %v", p, got)
 		}

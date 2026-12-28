@@ -10,6 +10,7 @@ import (
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/auth"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/customers"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/knowledge"
+	"github.com/RaiymbekAmantayev/task_ai_manager/internal/permissions"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/actor"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/apperr"
 	"github.com/RaiymbekAmantayev/task_ai_manager/internal/platform/httpx"
@@ -173,6 +174,21 @@ func (a *API) coreRoutes(r chi.Router) {
 			return nil, err
 		}
 		return map[string]any{"permissions": cat, "role_templates": tpl}, nil
+	}))
+	r.Get("/roles", a.ok(func(r *http.Request) (any, error) { return list(a.app.Perms.Roles(r.Context())) }))
+	r.Post("/roles", a.made(func(r *http.Request) (any, error) {
+		in, err := decode[permissions.RoleInput](r)
+		if err != nil {
+			return nil, err
+		}
+		return one(a.app.Perms.CreateRole(r.Context(), in))
+	}))
+	r.Patch("/roles/{code}", a.ok(func(r *http.Request) (any, error) {
+		in, err := decode[permissions.RoleUpdate](r)
+		if err != nil {
+			return nil, err
+		}
+		return one(a.app.Perms.UpdateRole(r.Context(), chi.URLParam(r, "code"), in))
 	}))
 	r.Post("/invitations", a.made(func(r *http.Request) (any, error) {
 		in, err := decode[users.InvitationInput](r)

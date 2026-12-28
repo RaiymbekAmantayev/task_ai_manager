@@ -376,7 +376,9 @@ func (s *Service) AddMember(ctx context.Context, id uuid.UUID, in MemberInput) e
 	if err := s.perms.RequireProject(ctx, permissions.ManageProjects, id); err != nil {
 		return err
 	}
-	if !slices.Contains(actor.AssignableRoles, in.ProjectRole) {
+	if ok, err := s.perms.Assignable(ctx, in.ProjectRole); err != nil {
+		return err
+	} else if !ok {
 		return apperr.Validation("unknown project_role")
 	}
 	if err := s.checkGrantable(ctx, id, in.Permissions); err != nil {

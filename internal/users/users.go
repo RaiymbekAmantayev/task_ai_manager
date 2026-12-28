@@ -34,8 +34,6 @@ type User struct {
 
 const userCols = `id, telegram_id, telegram_username, display_name, email, role, status, timezone, deactivated_at, created_at, updated_at`
 
-var roles = append([]string{actor.RoleOwner}, actor.AssignableRoles...)
-
 type Service struct {
 	db    *database.DB
 	perms *permissions.Service
@@ -135,11 +133,15 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (*Us
 		return nil, err
 	}
 	if in.Role != nil {
-		if !slices.Contains(roles, *in.Role) || *in.Role == actor.RoleOwner {
-			return nil, apperr.Validation("invalid role (OWNER cannot be assigned)")
-		}
 		if target.Role == actor.RoleOwner {
 			return nil, apperr.Rule("owner_immutable", "the OWNER role cannot be changed")
+		}
+		if *in.Role != target.Role { // a person may keep a role that was removed from the list
+			if ok, err := s.perms.Assignable(ctx, *in.Role); err != nil {
+				return nil, err
+			} else if !ok {
+				return nil, apperr.Validation("invalid role (OWNER cannot be assigned)")
+			}
 		}
 		if !a.IsOwner() && (target.Role == actor.RoleAdmin || *in.Role == actor.RoleAdmin) {
 			return nil, apperr.Forbidden("only OWNER can assign or change ADMIN")
@@ -332,7 +334,9 @@ func (s *Service) CreateInvitation(ctx context.Context, in InvitationInput) (*In
 		return nil, "", err
 	}
 	a := actor.From(ctx)
-	if !slices.Contains(actor.AssignableRoles, in.Role) {
+	if ok, err := s.perms.Assignable(ctx, in.Role); err != nil {
+		return nil, "", err
+	} else if !ok {
 		return nil, "", apperr.Validation("unknown role")
 	}
 	if in.Role == actor.RoleAdmin && !a.IsOwner() {
@@ -351,7 +355,9 @@ func (s *Service) CreateInvitation(ctx context.Context, in InvitationInput) (*In
 		}
 	}
 	for _, g := range in.ProjectGrants {
-		if !slices.Contains(actor.AssignableRoles, g.ProjectRole) {
+		if ok, err := s.perms.Assignable(ctx, g.ProjectRole); err != nil {
+			return nil, "", err
+		} else if !ok {
 			return nil, "", apperr.Validation("invalid project_role")
 		}
 		if err := s.perms.RequireProject(ctx, permissions.ManageProjects, g.ProjectID); err != nil {
